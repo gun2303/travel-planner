@@ -1,4 +1,4 @@
-const CACHE_NAME = 'travel-notebook-ehon-v28';
+const CACHE_NAME = 'travel-notebook-ehon-v29';
 const APP_SHELL = [
   './',
   './index.html',
@@ -36,10 +36,10 @@ self.addEventListener('fetch', (event) => {
   const isHtmlNav = isSameOrigin && (req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html'));
   const isStaticCdn = CDN_HOSTS.some((h) => url.hostname.includes(h));
 
-  // HTML navigations: network-first so updates apply immediately, cache fallback offline
+  // HTML navigations: network-first (bypass HTTP cache) so updates apply immediately on iOS/PWA
   if (isHtmlNav) {
     event.respondWith(
-      fetch(req)
+      fetch(new Request(req, { cache: 'no-cache' }))
         .then((res) => {
           if (res && res.ok) {
             const clone = res.clone();

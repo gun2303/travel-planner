@@ -9449,7 +9449,7 @@
                   apiKey: testKey,
                   model: testModel,
                   temperature: 0,
-                  maxOutputTokens: 16,
+                  maxOutputTokens: 256,
                   timeoutMs: 15000
                 });
                 if (statusEl) {
@@ -9471,7 +9471,7 @@
                       apiKey: testKey,
                       model: cand,
                       temperature: 0,
-                      maxOutputTokens: 16,
+                      maxOutputTokens: 256,
                       timeoutMs: 15000
                     });
                     working = cand;
@@ -9977,7 +9977,9 @@
       // 安全註冊 PWA Service Worker（僅於 http/https 部署環境啟用，本機 file:// 不報錯）
       if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js').catch(() => {});
+          navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+            if (reg && reg.update) reg.update().catch(() => {});
+          }).catch(() => {});
         });
       }
     })();
