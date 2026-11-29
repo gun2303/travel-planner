@@ -5138,13 +5138,23 @@
 
       const GMAPS_KEY_STORAGE = 'tripcraft_gmaps_api_key_v1';
       const GMAPS_PHOTO_CACHE_KEY = 'tripcraft_gmaps_photo_cache_v1';
+      const FREE_PHOTO_CACHE_KEY = 'tripcraft_free_photo_cache_v1';
       const GMAPS_PHOTO_CACHE = (() => {
         try {
           const parsed = JSON.parse(localStorage.getItem(GMAPS_PHOTO_CACHE_KEY) || '{}');
           return (parsed && typeof parsed === 'object') ? parsed : {};
         } catch (e) { return {}; }
       })();
+      const FREE_PHOTO_CACHE = (() => {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(FREE_PHOTO_CACHE_KEY) || '{}');
+          return (parsed && typeof parsed === 'object') ? parsed : {};
+        } catch (e) { return {}; }
+      })();
       const GMAPS_INFLIGHT = new Map();
+      const FREE_PHOTO_INFLIGHT = new Map();
+      let gmapsKeyFailed = false;
+      let gmapsFailNotified = false;
 
       function getGmapsApiKey() {
         try {
@@ -5162,6 +5172,14 @@
           const keys = Object.keys(GMAPS_PHOTO_CACHE);
           if (keys.length > 160) keys.slice(0, keys.length - 120).forEach(k => delete GMAPS_PHOTO_CACHE[k]);
           localStorage.setItem(GMAPS_PHOTO_CACHE_KEY, JSON.stringify(GMAPS_PHOTO_CACHE));
+        } catch (e) {}
+      }
+
+      function saveFreePhotoCache() {
+        try {
+          const keys = Object.keys(FREE_PHOTO_CACHE);
+          if (keys.length > 200) keys.slice(0, keys.length - 150).forEach(k => delete FREE_PHOTO_CACHE[k]);
+          localStorage.setItem(FREE_PHOTO_CACHE_KEY, JSON.stringify(FREE_PHOTO_CACHE));
         } catch (e) {}
       }
 
@@ -5191,17 +5209,21 @@
 
       function getSpotPhotoUrl(cat, title, queryOverride) {
         const q = String(queryOverride || buildPlacePhotoQuery(cat, title)).trim();
-        const cached = q && GMAPS_PHOTO_CACHE[q];
-        if (cached && cached.url && cached.url !== 'NONE' && (Date.now() - (cached.ts || 0)) < 7 * 86400 * 1000) {
-          return cached.url;
+        const gCached = q && GMAPS_PHOTO_CACHE[q];
+        if (gCached && gCached.url && gCached.url !== 'NONE' && (Date.now() - (gCached.ts || 0)) < 7 * 86400 * 1000) {
+          return gCached.url;
+        }
+        const fCached = q && FREE_PHOTO_CACHE[q];
+        if (fCached && fCached.url && fCached.url !== 'NONE' && (Date.now() - (fCached.ts || 0)) < 7 * 86400 * 1000) {
+          return fCached.url;
         }
         return makeEhonPhotoFallback(cat, cleanEntityName(title) || title);
       }
 
       async function fetchGooglePlacePhotoUrl(query, apiKey) {
-        if (!query || !apiKey) return 'NONE';
+        if (!query || !apiKey || gmapsKeyFailed) return 'NONE';
         const existing = GMAPS_PHOTO_CACHE[query];
-        if (existing && existing.url && (Date.now() - (existing.ts || 0)) < 7 * 86400 * 1000) {
+        if (existing && existing.url && existing.url !== 'NONE' && (Date.now() - (existing.ts || 0)) < 7 * 86400 * 1000) {
           return existing.url;
         }
         if (GMAPS_INFLIGHT.has(query)) return GMAPS_INFLIGHT.get(query);
@@ -5217,14 +5239,22 @@
               body: JSON.stringify({ textQuery: query, languageCode: 'zh-TW', maxResultCount: 1 })
             });
             if (!resp.ok) {
-              GMAPS_PHOTO_CACHE[query] = { url: 'NONE', ts: Date.now() };
+              if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+                gmapsKeyFailed = true;
+                if (!gmapsFailNotified) {
+                  gmapsFailNotified = true;
+                  showToast(`Google Maps Key 無法存取 Places API (HTTP ${resp.status}，請確認已啟用 Places API (New) 與結算帳戶)，已改用免費公開地標圖庫`);
+                }
+              }
               return 'NONE';
             }
             const data = await resp.json();
             const photoName = data && data.places && data.places[0] && data.places[0].photos && data.places[0].photos[0] && data.places[0].photos[0].name;
             const url = photoName ? `https://places.googleapis.com/v1/${photoName}/media?maxWidthPx=640&key=${encodeURIComponent(apiKey)}` : 'NONE';
-            GMAPS_PHOTO_CACHE[query] = { url, ts: Date.now() };
-            saveGmapsPhotoCache();
+            if (url !== 'NONE') {
+              GMAPS_PHOTO_CACHE[query] = { url, ts: Date.now() };
+              saveGmapsPhotoCache();
+            }
             return url;
           } catch (e) {
             return 'NONE';
@@ -5236,26 +5266,208 @@
         return job;
       }
 
+      function normTwPhotoText(s) {
+        return String(s || '').replace(/臺/g, '台').toLowerCase();
+      }
+
+      function isBadWikiImageUrl(url, title) {
+        const u = String(url || '') + ' ' + String(title || '');
+        return /district|map|location|flag|icon|logo|diagram|plan|配置圖|路線圖|\.svg|\.pdf|\.djvu/i.test(u);
+      }
+
+      function extractPhotoSearchTerms(cat, title, city) {
+        let s = String(title || '').replace(/【[^】]*】/g, ' ').trim();
+        if (/^(?:辦理入住下榻飯店|返回下榻飯店休息)/.test(s)) {
+          s = s.replace(/^(?:辦理入住下榻飯店|返回下榻飯店休息)/, '').replace(/^[（(]|[）)]$/g, '').trim();
+        }
+        const paren = [...s.matchAll(/[（(]([^）)]+)[）)]/g)]
+          .map(m => m[1])
+          .flatMap(x => x.split(/[、，,/]|(?:\s*或\s*)/))
+          .map(x => x.trim())
+          .filter(x => x.length >= 2 && x.length <= 16 && !/週|免費|樓仔|訂房|自由|依現場/.test(x));
+        const main = s
+          .replace(/[（(][^）)]*[）)]/g, ' ')
+          .split(/[・／/|｜、，,&＆]|(?:\s+或\s+)|或/)
+          .map(x => x.replace(/(?:必吃|美食街|巡禮|旋轉秀|建議|推薦)$/g, '').trim())
+          .filter(x => x.length >= 2 && !/^(Hostel|Hotel)$/i.test(x));
+        const terms = [];
+        const push = (t) => {
+          const clean = String(t || '').trim();
+          if (clean.length >= 2 && !terms.includes(clean)) terms.push(clean);
+        };
+        for (const t of [...main, ...paren]) {
+          if (t.includes('國華街永樂市場')) { push('永樂市場 (臺南市)'); push('國華街'); }
+          push(t);
+          if (t.includes('牛肉湯')) push('臺南牛肉湯');
+          if (t.includes('鹹粥')) push('虱目魚鹹粥');
+          if (t.includes('時計台')) push('札幌市鐘樓');
+          if (t.includes('美術館')) push(t.replace(/[一二]館$/, ''));
+        }
+        return terms;
+      }
+
+      async function batchWikiLookup(termsList) {
+        const resultMap = new Map();
+        const unique = Array.from(new Set(termsList.filter(Boolean)));
+        for (let i = 0; i < unique.length; i += 20) {
+          const chunk = unique.slice(i, i + 20);
+          try {
+            const u = `https://zh.wikipedia.org/w/api.php?action=query&format=json&origin=*&variant=zh-tw&redirects=1&titles=${encodeURIComponent(chunk.join('|'))}&prop=pageimages&piprop=thumbnail&pithumbsize=800&pilicense=any`;
+            const resp = await fetch(u);
+            if (!resp.ok) continue;
+            const d = await resp.json();
+            const normMap = new Map(((d.query && d.query.normalized) || []).map(x => [x.from, x.to]));
+            const redirMap = new Map(((d.query && d.query.redirects) || []).map(x => [x.from, x.to]));
+            const pageMap = new Map(Object.values((d.query && d.query.pages) || {}).map(p => [p.title, p]));
+            chunk.forEach(term => {
+              const n1 = normMap.get(term) || term;
+              const r1 = redirMap.get(n1) || n1;
+              const pg = pageMap.get(r1);
+              const src = pg && pg.thumbnail && pg.thumbnail.source;
+              if (src && !isBadWikiImageUrl(src, pg.title)) resultMap.set(term, src);
+            });
+          } catch (e) {}
+        }
+        return resultMap;
+      }
+
+      async function searchCommonsPhoto(term, city) {
+        if (!term) return 'NONE';
+        const q = (city && !normTwPhotoText(term).includes(normTwPhotoText(city))) ? `${term} ${city}` : term;
+        try {
+          const u = `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q)}&gsrlimit=5&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=800`;
+          const resp = await fetch(u);
+          if (!resp.ok) return 'NONE';
+          const d = await resp.json();
+          const pages = Object.values((d.query && d.query.pages) || {}).sort((a, b) => (a.index || 99) - (b.index || 99));
+          const tNorm = normTwPhotoText(term).replace(/\s+/g, '');
+          const cNorm = normTwPhotoText(city || '');
+          for (const pg of pages) {
+            const ii = pg && pg.imageinfo && pg.imageinfo[0];
+            if (!ii || !ii.thumburl || !/^image\/(jpeg|png|webp)$/i.test(ii.mime || '')) continue;
+            if (ii.width && ii.width < 280) continue;
+            const fn = normTwPhotoText(pg.title || '');
+            if (isBadWikiImageUrl(ii.thumburl, pg.title)) continue;
+            const prefix2 = tNorm.slice(0, 2);
+            const suffix2 = tNorm.slice(-2);
+            if (fn.includes(tNorm) || (cNorm && fn.includes(cNorm) && (fn.includes(prefix2) || fn.includes(suffix2)))) {
+              return ii.thumburl;
+            }
+          }
+        } catch (e) {}
+        return 'NONE';
+      }
+
+      async function fetchFreeLandmarkPhotoUrl(query, cat, rawTitle, city) {
+        if (!query) return 'NONE';
+        const existing = FREE_PHOTO_CACHE[query];
+        if (existing && existing.url && (Date.now() - (existing.ts || 0)) < (existing.url === 'NONE' ? 3600 * 1000 : 7 * 86400 * 1000)) {
+          return existing.url;
+        }
+        if (FREE_PHOTO_INFLIGHT.has(query)) return FREE_PHOTO_INFLIGHT.get(query);
+        const job = (async () => {
+          try {
+            const terms = extractPhotoSearchTerms(cat, rawTitle || query, city);
+            for (const t of terms.slice(0, 6)) {
+              const url = await searchCommonsPhoto(t, city);
+              if (url && url !== 'NONE') {
+                FREE_PHOTO_CACHE[query] = { url, ts: Date.now() };
+                saveFreePhotoCache();
+                return url;
+              }
+            }
+            FREE_PHOTO_CACHE[query] = { url: 'NONE', ts: Date.now() };
+            saveFreePhotoCache();
+            return 'NONE';
+          } catch (e) {
+            return 'NONE';
+          } finally {
+            FREE_PHOTO_INFLIGHT.delete(query);
+          }
+        })();
+        FREE_PHOTO_INFLIGHT.set(query, job);
+        return job;
+      }
+
       async function hydrateRealPhotos(rootEl) {
         if (!rootEl) return;
-        const apiKey = getGmapsApiKey();
-        if (!apiKey) return;
         const imgs = Array.from(rootEl.querySelectorAll('img[data-photo-query]'));
         if (!imgs.length) return;
-        // 平行加速載入（每次最多 6 筆併發，避免逐張等待延遲）
-        const queue = imgs.slice();
-        const worker = async () => {
-          while (queue.length) {
-            const img = queue.shift();
-            const q = (img.getAttribute('data-photo-query') || '').trim();
-            if (!q) continue;
-            const src = await fetchGooglePlacePhotoUrl(q, apiKey);
+        const apiKey = getGmapsApiKey();
+
+        // 1. 若有設定 Google Maps Places API Key 且未失敗，優先嘗試 Google 實拍
+        const remaining = [];
+        if (apiKey && !gmapsKeyFailed) {
+          const queue = imgs.slice();
+          const worker = async () => {
+            while (queue.length) {
+              const img = queue.shift();
+              const q = (img.getAttribute('data-photo-query') || '').trim();
+              if (!q) continue;
+              const src = await fetchGooglePlacePhotoUrl(q, apiKey);
+              if (src && src !== 'NONE') {
+                if (img.src !== src) img.src = src;
+              } else {
+                remaining.push(img);
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(4, imgs.length) }, worker));
+        } else {
+          remaining.push(...imgs);
+        }
+
+        // 2. 免 API Key：先對所有剩餘卡片一次批次查詢維基百科頁首圖（僅 1 個請求）
+        const unresolved = [];
+        const allTerms = [];
+        const imgTermsMap = new Map();
+        remaining.forEach(img => {
+          const q = (img.getAttribute('data-photo-query') || '').trim();
+          const cachedFree = q && FREE_PHOTO_CACHE[q];
+          if (cachedFree && cachedFree.url && (Date.now() - (cachedFree.ts || 0)) < (cachedFree.url === 'NONE' ? 3600 * 1000 : 7 * 86400 * 1000)) {
+            if (cachedFree.url !== 'NONE' && img.src !== cachedFree.url) img.src = cachedFree.url;
+            return;
+          }
+          const cat = img.getAttribute('data-photo-cat') || '景點';
+          const rawTitle = img.getAttribute('data-photo-title') || img.getAttribute('alt') || q;
+          const city = img.getAttribute('data-photo-city') || (state && state.cityKey) || '';
+          const terms = extractPhotoSearchTerms(cat, rawTitle, city);
+          imgTermsMap.set(img, { q, cat, rawTitle, city, terms });
+          terms.slice(0, 4).forEach(t => allTerms.push(t));
+          unresolved.push(img);
+        });
+
+        if (!unresolved.length) return;
+        const wikiMap = await batchWikiLookup(allTerms);
+        const stillMissing = [];
+        unresolved.forEach(img => {
+          const meta = imgTermsMap.get(img);
+          let hit = null;
+          for (const t of meta.terms.slice(0, 4)) {
+            if (wikiMap.has(t)) { hit = wikiMap.get(t); break; }
+          }
+          if (hit) {
+            if (meta.q) { FREE_PHOTO_CACHE[meta.q] = { url: hit, ts: Date.now() }; saveFreePhotoCache(); }
+            if (img.src !== hit) img.src = hit;
+          } else {
+            stillMissing.push(img);
+          }
+        });
+
+        // 3. 維基頁無直接條目的小吃／景點，再輕量節流查詢 Wikimedia Commons 實拍圖
+        if (!stillMissing.length) return;
+        const cQueue = stillMissing.slice();
+        const cWorker = async () => {
+          while (cQueue.length) {
+            const img = cQueue.shift();
+            const meta = imgTermsMap.get(img);
+            const src = await fetchFreeLandmarkPhotoUrl(meta.q, meta.cat, meta.rawTitle, meta.city);
             if (src && src !== 'NONE' && img.src !== src) {
               img.src = src;
             }
           }
         };
-        await Promise.all(Array.from({ length: Math.min(6, imgs.length) }, worker));
+        await Promise.all(Array.from({ length: Math.min(2, cQueue.length) }, cWorker));
       }
 
       function prefetchSwapGooglePhotos(dayCity) {
@@ -5700,7 +5912,7 @@
                   return `
                     <div class="ehon-card-soft overflow-hidden flex flex-col justify-between ${isSelected ? 'ring-2 ring-[var(--accent)]' : ''}">
                       <div class="h-32 w-full border-b border-[var(--border-ink)] overflow-hidden relative">
-                        <img src="${getSpotPhotoUrl('飯店', h.name, hQuery)}" loading="eager" decoding="async" data-photo-cat="飯店" data-photo-query="${escapeHtml(hQuery)}" alt="${escapeHtml(h.name)}" class="w-full h-full object-cover" onerror="this.onerror=null;this.src='${fb}'" />
+                        <img src="${getSpotPhotoUrl('飯店', h.name, hQuery)}" loading="eager" decoding="async" data-photo-cat="飯店" data-photo-query="${escapeHtml(hQuery)}" data-photo-title="${escapeHtml(h.name)}" data-photo-city="${escapeHtml(dayCity)}" alt="${escapeHtml(h.name)}" class="w-full h-full object-cover" onerror="this.onerror=null;this.src='${fb}'" />
                         <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md text-xs font-medium bg-[var(--washi-elevated)] border border-[var(--border-ink)]">${hIdx === 0 ? '交通首選' : hIdx === 1 ? '高 CP 值' : '質感住宿'}</span>
                         <a href="${getMapsUrl(hQuery)}" target="_blank" rel="noopener noreferrer" class="ext-nav-link absolute bottom-2 right-2 px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--washi-elevated)] border border-[var(--border-ink)] hover:border-[var(--border-strong)] inline-flex items-center gap-1">${uiIcon('camera', 'ui-icon text-muted')}<span>Google Maps 照片</span></a>
                       </div>
@@ -5756,7 +5968,7 @@
                     return `
                       <div class="ehon-card-soft overflow-hidden flex flex-col gap-2">
                         <div class="h-28 w-full border-b border-[var(--border-ink)] overflow-hidden relative">
-                          <img src="${getSpotPhotoUrl('美食', f.name, fQuery)}" loading="eager" decoding="async" data-photo-cat="美食" data-photo-query="${escapeHtml(fQuery)}" alt="${escapeHtml(f.name)}" class="w-full h-full object-cover" onerror="this.onerror=null;this.src='${fb}'" />
+                          <img src="${getSpotPhotoUrl('美食', f.name, fQuery)}" loading="eager" decoding="async" data-photo-cat="美食" data-photo-query="${escapeHtml(fQuery)}" data-photo-title="${escapeHtml(f.name)}" data-photo-city="${escapeHtml(dayCity)}" alt="${escapeHtml(f.name)}" class="w-full h-full object-cover" onerror="this.onerror=null;this.src='${fb}'" />
                           <a href="${url}" target="_blank" rel="noopener noreferrer" class="ext-nav-link absolute bottom-2 right-2 px-2 py-0.5 rounded-lg text-xs font-medium bg-[var(--washi-elevated)] border border-[var(--border-ink)] inline-flex items-center gap-1">${uiIcon('camera', 'ui-icon text-muted')}<span>照片</span></a>
                         </div>
                         <div class="px-3 pb-3 min-w-0 flex-1 text-xs space-y-1.5">
@@ -5879,7 +6091,7 @@
               <article class="itinerary-card ehon-card-soft overflow-hidden transition-[border-color,opacity,transform] duration-150" data-item-id="${item.id}" data-role="${role}" ${draggableAttr}>
                 ${showItemPhoto ? `
                   <div class="h-36 sm:h-40 w-full border-b border-[var(--border-ink)] overflow-hidden relative">
-                    <img src="${photoUrl}" loading="eager" decoding="async" data-photo-cat="${escapeHtml(item.category)}" data-photo-query="${escapeHtml(navQuery)}" onerror="this.onerror=null;this.src='${photoFallback}';" alt="${escapeHtml(item.title)}" class="w-full h-full object-cover" />
+                    <img src="${photoUrl}" loading="eager" decoding="async" data-photo-cat="${escapeHtml(item.category)}" data-photo-query="${escapeHtml(navQuery)}" data-photo-title="${escapeHtml(item.title)}" data-photo-city="${escapeHtml(dayCity)}" onerror="this.onerror=null;this.src='${photoFallback}';" alt="${escapeHtml(item.title)}" class="w-full h-full object-cover" />
                     <a href="${mapsHref}" target="_blank" rel="noopener noreferrer" class="ext-nav-link absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--washi-elevated)] border border-[var(--border-ink)] hover:border-[var(--border-strong)] inline-flex items-center gap-1.5">${uiIcon('camera', 'ui-icon text-muted')}<span>Google Maps 照片</span></a>
                   </div>
                 ` : ''}
@@ -6518,7 +6730,7 @@
         const hotelFb = makeEhonPhotoFallback('飯店', h.name);
         hotelBody.innerHTML = `
           <div class="h-32 w-full rounded-xl border border-[var(--border-ink)] overflow-hidden relative">
-            <img src="${getSpotPhotoUrl('飯店', h.name, hPhotoQuery)}" loading="eager" decoding="async" data-photo-cat="飯店" data-photo-query="${escapeHtml(hPhotoQuery)}" alt="${escapeHtml(h.name)}" class="w-full h-full object-cover" onerror="this.onerror=null;this.src='${hotelFb}'" />
+            <img src="${getSpotPhotoUrl('飯店', h.name, hPhotoQuery)}" loading="eager" decoding="async" data-photo-cat="飯店" data-photo-query="${escapeHtml(hPhotoQuery)}" data-photo-title="${escapeHtml(h.name)}" data-photo-city="${escapeHtml(dayCityForH)}" alt="${escapeHtml(h.name)}" class="w-full h-full object-cover" onerror="this.onerror=null;this.src='${hotelFb}'" />
             <a href="${hotelMapsUrl}" target="_blank" rel="noopener noreferrer" class="ext-nav-link absolute bottom-2 right-2 px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--washi-elevated)] border border-[var(--border-ink)] inline-flex items-center gap-1">${uiIcon('camera', 'ui-icon text-muted')}<span>Google Maps 照片</span></a>
           </div>
           <div class="font-semibold text-sm pt-1">${escapeHtml(h.name)}</div>
@@ -7862,7 +8074,7 @@
         } else if (mode === 'gmapsKey') {
           titleEl.textContent = 'Google Maps Places API Key';
           formEl.innerHTML = `
-            <p class="text-xs text-muted leading-relaxed">輸入您的 Google Cloud「Places API (New)」金鑰（僅存於本機瀏覽器），即可為所有景點、餐廳、美食與飯店載入 Google Maps 實拍照片並快取加速。</p>
+            <p class="text-xs text-muted leading-relaxed">未填寫金鑰時，網頁已會自動透過免費公開的維基百科／Wikimedia 圖庫載入景點與美食實景圖。若想讓私房小店與飯店也顯示街景照，可填入 Google Cloud 專案的「Places API (New)」金鑰（須啟用該服務與帳單帳戶，僅存於本機瀏覽器）。</p>
             <div><label class="block text-xs font-medium text-muted mb-1">API Key（留空則清空金鑰）</label><input id="metaGmapsApiKey" type="text" placeholder="AIza..." class="ehon-input w-full h-10 px-3 py-1.5 text-xs font-mono" value="${escapeHtml(getGmapsApiKey())}" /></div>
             <div class="flex justify-end gap-2 pt-3 border-t border-[var(--border-ink)]"><button type="button" class="close-meta ehon-pill btn-quiet h-9 px-4 text-xs">取消</button><button type="submit" class="ehon-pill btn-accent ehon-btn-raised h-9 px-4 text-xs">儲存並載入照片</button></div>
           `;
@@ -8649,12 +8861,18 @@
             state.budgetTWD = Math.max(0, Number(document.getElementById('metaBudget').value) || 0);
           } else if (currentMetaMode === 'gmapsKey') {
             const kVal = (document.getElementById('metaGmapsApiKey').value || '').trim();
+            gmapsKeyFailed = false;
+            gmapsFailNotified = false;
+            Object.keys(GMAPS_PHOTO_CACHE).forEach(k => {
+              if (!GMAPS_PHOTO_CACHE[k] || GMAPS_PHOTO_CACHE[k].url === 'NONE' || !kVal) delete GMAPS_PHOTO_CACHE[k];
+            });
+            saveGmapsPhotoCache();
             try {
               if (kVal) localStorage.setItem(GMAPS_KEY_STORAGE, kVal);
               else localStorage.removeItem(GMAPS_KEY_STORAGE);
             } catch (err) {}
             saveState(); renderAll(false); closeModalById('metaModal');
-            showToast(kVal ? '已儲存 Google Maps API Key，正在載入實拍照片…' : '已清除 Google Maps API Key');
+            showToast(kVal ? '已儲存 Google Maps API Key，正在優先嘗試載入實拍照片' : '已清除金鑰，改用免費公開地標圖庫載入實景照片');
             return;
           }
           saveState(); renderAll(false); closeModalById('metaModal'); showToast('已儲存變更');
