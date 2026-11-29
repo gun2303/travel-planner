@@ -1,4 +1,4 @@
-const CACHE_NAME = 'travel-notebook-ehon-v23';
+const CACHE_NAME = 'travel-notebook-ehon-v24';
 const APP_SHELL = [
   './',
   './index.html',
