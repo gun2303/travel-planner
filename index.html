@@ -3134,7 +3134,7 @@
         const isDomesticTW = isTaiwanPlace(from) && isTaiwanPlace(to);
         const isTainanTaipei = (from.includes('台南') && to.includes('台北')) || (from.includes('台北') && to.includes('台南'));
 
-        if (isDomesticTW && (TW_ISLANDS.some(k => from.includes(k) || to.includes(k)) || mode === 'flight')) {
+        if (isDomesticTW && TW_ISLANDS.some(k => from.includes(k) || to.includes(k))) {
           const depM = isReturn ? 16 * 60 : 8 * 60 + 30;
           return {
             category: '交通', time: fmtRange(depM, depM + 50),
@@ -3144,6 +3144,7 @@
             desc: `搭國內線班機前往${to}，時間為參考，請至航空公司官網確認當日班次。`
           };
         }
+        if (isDomesticTW && mode === 'flight') mode = 'auto';
 
         if (mode === 'hsr') {
           const stFrom = toHsrStationName(from);
@@ -5424,8 +5425,8 @@
 
         const depDate = ctx.depDate || '';
         const retDate = ctx.retDate || (depDate ? computeReturnDateStr(depDate, rawDays.length) : '');
-        const mode = ctx.transportMode || 'auto';
         const isOffshoreDest = TW_ISLANDS.some(k => cleanDest.includes(k));
+        const mode = (isTW && !isOffshoreDest && ctx.transportMode === 'flight') ? 'auto' : (ctx.transportMode || 'auto');
         let depAir = document.getElementById('departAirportSelect').value;
         let retAir = document.getElementById('returnAirportSelect').value;
         if (isTW && !isOffshoreDest) {
@@ -5440,7 +5441,9 @@
         const days = rawDays.map((rd, dIdx) => {
           const dayCity = String((rd && rd.cityKey) || cleanDest).replace(/臺/g, '台').trim();
           const isLastDay = dIdx === rawDays.length - 1;
-          const items = (Array.isArray(rd.items) ? rd.items : []).map((it, iIdx) => sanitizeGeminiItem(it, dIdx, iIdx, dayCity));
+          const items = (Array.isArray(rd.items) ? rd.items : [])
+            .map((it, iIdx) => sanitizeGeminiItem(it, dIdx, iIdx, dayCity))
+            .filter(it => !(isTW && !isOffshoreDest && it.category === '交通' && /飛機|航班|機場|搭機|報到/.test(it.title || '')));
 
           if (isTW && dIdx === 0 && (cleanOrigin || isOffshoreDest) && cleanOrigin !== dayCity) {
             const hasOfficial = items.some(x => x.category === '交通' && (x.verifyUrl || x.traVerifyUrl));
@@ -5549,9 +5552,16 @@
 
       async function planTripWithGemini(ctx) {
         const extraPrefs = [];
+        const isOffshorePrompt = TW_ISLANDS.some(k => (ctx.normText || '').includes(k));
+        const isDomesticMainland = !isOffshorePrompt && (ctx.isRoundIsland || (isTaiwanPlace(ctx.normText || '') && !INTL_HINTS.some(k => (ctx.normText || '').includes(k))));
         if (ctx.depDate) extraPrefs.push(`出發日：${ctx.depDate}`);
         if (ctx.retDate) extraPrefs.push(`返回日：${ctx.retDate}`);
-        if (ctx.transportMode && ctx.transportMode !== 'auto') extraPrefs.push(`主要交通偏好：${ctx.transportMode}`);
+        if (ctx.transportMode && ctx.transportMode !== 'auto' && !(isDomesticMainland && ctx.transportMode === 'flight')) {
+          extraPrefs.push(`主要交通偏好：${ctx.transportMode}`);
+        }
+        if (isDomesticMainland) {
+          extraPrefs.push('台灣本島國內旅遊：嚴禁規劃飛機、航班或機場接駁，請使用高鐵、台鐵、捷運、客運或開車自駕');
+        }
         const hsrOrig = document.getElementById('hsrOriginSelect') && document.getElementById('hsrOriginSelect').value;
         if (hsrOrig) extraPrefs.push(`預設國內出發地參考：${hsrOrig}`);
         if (ctx.isRoundIsland && ctx.multi && ctx.multi.legs) {
@@ -5563,7 +5573,8 @@
           '1. 全部內容使用台灣慣用繁體中文；景點與餐廳名稱請填「真實、完整、可於維基百科與 Google 地圖搜尋到的正式名稱」，避免自行拼字或加多餘前綴（例：用「赤崁樓」「清水寺」，不要寫「【必去】赤崁樓」）。',
           '2. 每天安排 4 到 6 個項目，時間（HH:MM - HH:MM）須依序合理遞增，並考量實際營業時間（夜市排晚上、早市/咖啡廳/午餐/晚餐分類正確）。',
           '3. category 僅能為 交通、景點、餐廳；不要把飯店入住放進 items（請填在每日 hotel 欄位即可）。',
-          '4. 若最後一天需返程回家（2 天以上行程），請排上午與午餐後留白搭車/搭機返程；snackNotes 列出 2~3 項當日順路散步小點。'
+          '4. 台灣本島國內行程絕不安排搭飛機或機場行程（僅澎湖、金門、馬祖、蘭嶼、綠島等離島與國外旅遊才可安排飛機）。',
+          '5. 若最後一天需返程回家（2 天以上行程），請排上午與午餐後留白搭車/搭機返程；snackNotes 列出 2~3 項當日順路散步小點。'
         ].join('\n');
         const userPrompt = `使用者旅遊需求：\n${ctx.text}\n\n補充設定：\n${extraPrefs.join('、') || '無額外限制，請依需求自動判斷天數（預設 3 天 2 夜）與出發地。'}`;
         const aiPlan = await callGeminiJson({
@@ -8950,11 +8961,24 @@
         });
         document.querySelectorAll('.preset-prompt').forEach((btn) => {
           btn.addEventListener('click', () => {
-            const p = btn.getAttribute('data-prompt');
+            const p = btn.getAttribute('data-prompt') || '';
             promptInput.value = p;
             document.getElementById('promptCharCount').textContent = p.length.toLocaleString();
+            intlFieldsForced = false;
+            const isIntlPreset = INTL_HINTS.some(k => p.includes(k));
+            const isOffshorePreset = TW_ISLANDS.some(k => p.includes(k));
+            if (!isIntlPreset && !isOffshorePreset) {
+              const depAirEl = document.getElementById('departAirportSelect');
+              const retAirEl = document.getElementById('returnAirportSelect');
+              const trEl = document.getElementById('transportPrefSelect');
+              if (depAirEl) depAirEl.value = 'NONE';
+              if (retAirEl) retAirEl.value = 'NONE';
+              if (trEl && trEl.value === 'flight') trEl.value = 'auto';
+            }
             updateIntlFields();
-            runGeneration(p);
+            promptInput.focus();
+            try { promptInput.setSelectionRange(p.length, p.length); } catch (e) {}
+            showToast('已套用範例，可修改需求後再點「生成行程」');
           });
         });
         document.getElementById('btnShowIntlFields').addEventListener('click', () => {
@@ -10103,13 +10127,23 @@
       const INTL_HINTS = ['大阪', '關西', '東京', '北海道', '札幌', '京都', '沖繩', '福岡', '名古屋', '首爾', '釜山', '曼谷', '清邁', '普吉', '越南', '胡志明', '河內', '峴港', '新加坡', '香港', '澳門', '上海', '北京', '新德里', '歐洲', '美國', '日本', '韓國', '泰國', '巴黎', '出國'];
       function updateIntlFields() {
         const text = (document.getElementById('chatPromptInput').value || '').trim();
-        const depAir = document.getElementById('departAirportSelect').value;
+        const depAirEl = document.getElementById('departAirportSelect');
+        const retAirEl = document.getElementById('returnAirportSelect');
+        const trEl = document.getElementById('transportPrefSelect');
         const isRound = isRoundIslandPrompt(text);
+        const isOffshore = TW_ISLANDS.some(k => text.includes(k));
         let isIntl;
         if (isRound) isIntl = false;
         else if (text) isIntl = INTL_HINTS.some(k => text.includes(k));
         else isIntl = !isTaiwanPlace(state.cityKey || '');
-        const showIntl = isIntl || intlFieldsForced || depAir !== 'NONE';
+
+        if (text && !isIntl && !isOffshore) {
+          if (depAirEl && depAirEl.value !== 'NONE') depAirEl.value = 'NONE';
+          if (retAirEl && retAirEl.value !== 'NONE') retAirEl.value = 'NONE';
+          if (trEl && trEl.value === 'flight') trEl.value = 'auto';
+        }
+        const depAir = depAirEl ? depAirEl.value : 'NONE';
+        const showIntl = isIntl || isOffshore || intlFieldsForced || depAir !== 'NONE';
         document.getElementById('intlFieldsBlock').classList.toggle('hidden', !showIntl);
         document.getElementById('btnShowIntlFields').classList.toggle('hidden', showIntl);
         document.getElementById('departDateReq').classList.toggle('hidden', !isIntl);
@@ -10117,7 +10151,7 @@
         if (riBlock) riBlock.classList.toggle('hidden', !isRound);
         document.getElementById('tripKindHint').textContent = isRound
           ? '台灣環島：請設定出發地點與途中停留縣市'
-          : (isIntl ? '出國行程：請填出發日期並選出發機場' : (text ? '國內行程：日期可不填' : '輸入後自動判斷國內或出國'));
+          : (isIntl ? '出國行程：請填出發日期並選出發機場' : (isOffshore ? '台灣離島行程：可選國內線飛機或船班' : (text ? '國內行程：日期可不填（不排飛機）' : '輸入後自動判斷國內或出國')));
       }
 
       // 初始化啟動
