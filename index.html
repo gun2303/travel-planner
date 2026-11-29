@@ -5102,29 +5102,101 @@
       // ── Google AI Studio（Gemini API Key）設定與 AI 智慧規劃整合 ──
       const GEMINI_KEY_STORAGE = 'tripcraft_gemini_api_key_v1';
       const GEMINI_MODEL_STORAGE = 'tripcraft_gemini_model_v1';
-      const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-      const ALLOWED_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+      const GEMINI_MODELS_CACHE_STORAGE = 'tripcraft_gemini_models_cache_v1';
+      const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest';
+      const FALLBACK_GEMINI_MODELS = [
+        { id: 'gemini-flash-latest', label: 'gemini-flash-latest（官方最新穩定 Flash 別名 · 推薦）' },
+        { id: 'gemini-3-flash-preview', label: 'gemini-3-flash-preview（Gemini 3 Flash 預覽）' },
+        { id: 'gemini-2.5-flash-lite', label: 'gemini-2.5-flash-lite（輕量極速・省額度）' },
+        { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash（舊版專案適用）' }
+      ];
 
       function getGeminiConfig() {
         let apiKey = '';
         let model = DEFAULT_GEMINI_MODEL;
         try {
           apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || '').trim();
-          const savedModel = (localStorage.getItem(GEMINI_MODEL_STORAGE) || '').trim();
-          if (ALLOWED_GEMINI_MODELS.includes(savedModel)) model = savedModel;
+          const savedModel = (localStorage.getItem(GEMINI_MODEL_STORAGE) || '').trim().replace(/^models\//, '');
+          if (savedModel && /^[A-Za-z0-9._-]+$/.test(savedModel)) model = savedModel;
         } catch (e) {}
         return { apiKey, model };
       }
 
       function saveGeminiConfig(apiKey, model) {
         const cleanKey = String(apiKey || '').trim();
-        const cleanModel = ALLOWED_GEMINI_MODELS.includes(model) ? model : DEFAULT_GEMINI_MODEL;
+        const cleanModel = String(model || DEFAULT_GEMINI_MODEL).trim().replace(/^models\//, '') || DEFAULT_GEMINI_MODEL;
         try {
           if (cleanKey) localStorage.setItem(GEMINI_KEY_STORAGE, cleanKey);
           else localStorage.removeItem(GEMINI_KEY_STORAGE);
           localStorage.setItem(GEMINI_MODEL_STORAGE, cleanModel);
         } catch (e) {}
         updateGeminiUiStatus();
+      }
+
+      function getCachedGeminiModels() {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(GEMINI_MODELS_CACHE_STORAGE) || '[]');
+          if (Array.isArray(parsed) && parsed.length) return parsed;
+        } catch (e) {}
+        return [];
+      }
+
+      function isUsableTextGeminiModel(id) {
+        if (!id || !id.includes('gemini')) return false;
+        const badTokens = ['embedding', 'aqa', 'imagen', 'veo', '-tts', '-image', 'image-generation', 'robotics', 'computer-use', 'native-audio', 'audio', 'live', 'deep-research'];
+        return !badTokens.some(tok => id.includes(tok));
+      }
+
+      function scoreGeminiModel(id) {
+        let s = 0;
+        if (id === 'gemini-flash-latest') s += 500;
+        if (id.includes('flash')) s += 300;
+        if (id.includes('lite')) s -= 30;
+        if (id.includes('pro')) s += 120;
+        if (id.includes('gemini-4')) s += 260;
+        else if (id.includes('gemini-3.8') || id.includes('gemini-3.6') || id.includes('gemini-3.5')) s += 240;
+        else if (id.includes('gemini-3')) s += 220;
+        else if (id.includes('gemini-2.5')) s += 160;
+        else if (id.includes('gemini-2.0') || id.includes('gemini-1.5') || id.includes('gemini-1.0')) s -= 150;
+        if (id.includes('preview') || id.includes('exp')) s -= 10;
+        return s;
+      }
+
+      async function fetchAvailableGeminiModels(apiKey) {
+        const useKey = String(apiKey || getGeminiConfig().apiKey || '').trim();
+        if (!useKey) throw new Error('請先貼上 API Key');
+        const url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100';
+        const res = await fetch(url, {
+          method: 'GET',
+          headers: { 'x-goog-api-key': useKey }
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const msg = data && data.error && data.error.message ? data.error.message : '';
+          throw new Error(formatGeminiHttpError(res.status, msg));
+        }
+        const list = (Array.isArray(data.models) ? data.models : [])
+          .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+          .map(m => ({
+            id: String(m.name || '').replace(/^models\//, '').trim(),
+            displayName: String(m.displayName || '').trim()
+          }))
+          .filter(m => isUsableTextGeminiModel(m.id))
+          .sort((a, b) => scoreGeminiModel(b.id) - scoreGeminiModel(a.id));
+
+        const seen = new Set();
+        const deduped = [];
+        list.forEach(m => {
+          if (!seen.has(m.id)) {
+            seen.add(m.id);
+            deduped.push({
+              id: m.id,
+              label: m.displayName && m.displayName !== m.id ? `${m.id}（${m.displayName}）` : m.id
+            });
+          }
+        });
+        try { localStorage.setItem(GEMINI_MODELS_CACHE_STORAGE, JSON.stringify(deduped)); } catch (e) {}
+        return deduped;
       }
 
       function updateGeminiUiStatus() {
@@ -5156,18 +5228,13 @@
         const raw = String(detail || '').trim();
         if (status === 400 && /API key not valid|API_KEY_INVALID/i.test(raw)) return 'API 金鑰無效或格式錯誤 (400)';
         if (status === 403) return 'API 權限或網域參照限制被拒 (403)';
-        if (status === 404) return `模型暫時無法使用 (404)`;
+        if (status === 404) return raw ? `模型暫時無法使用 (404): ${raw.slice(0, 90)}` : '模型暫時無法使用 (404)';
         if (status === 429) return '免費額度或請求頻率達上限 (429)';
         return raw ? `HTTP ${status}: ${raw.slice(0, 80)}` : `HTTP ${status}`;
       }
 
-      async function callGeminiJson({ prompt, systemInstruction, responseSchema, apiKey, model, temperature = 0.7, maxOutputTokens = 8192, timeoutMs = 45000 }) {
-        const cfg = getGeminiConfig();
-        const useKey = (apiKey !== undefined ? apiKey : cfg.apiKey).trim();
-        const useModel = ALLOWED_GEMINI_MODELS.includes(model) ? model : cfg.model;
-        if (!useKey) throw new Error('尚未設定 Gemini API Key');
-
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(useModel)}:generateContent`;
+      async function sendGeminiGenerateRequest({ prompt, systemInstruction, responseSchema, apiKey, model, temperature, maxOutputTokens, timeoutMs }) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
         const payload = {
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
           generationConfig: {
@@ -5190,7 +5257,7 @@
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              'x-goog-api-key': useKey
+              'x-goog-api-key': apiKey
             },
             body: JSON.stringify(payload),
             signal: ctrl.signal
@@ -5198,7 +5265,9 @@
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
             const msg = data && data.error && data.error.message ? data.error.message : '';
-            throw new Error(formatGeminiHttpError(res.status, msg));
+            const err = new Error(formatGeminiHttpError(res.status, msg));
+            err.httpStatus = res.status;
+            throw err;
           }
           const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
           const rawText = Array.isArray(parts) ? parts.map(p => p.text || '').join('').trim() : '';
@@ -5211,6 +5280,37 @@
           throw err;
         } finally {
           clearTimeout(timer);
+        }
+      }
+
+      async function callGeminiJson({ prompt, systemInstruction, responseSchema, apiKey, model, temperature = 0.7, maxOutputTokens = 8192, timeoutMs = 45000, allowAutoModelSwitch = true }) {
+        const cfg = getGeminiConfig();
+        const useKey = (apiKey !== undefined ? apiKey : cfg.apiKey).trim();
+        const useModel = String(model || cfg.model || DEFAULT_GEMINI_MODEL).trim().replace(/^models\//, '');
+        if (!useKey) throw new Error('尚未設定 Gemini API Key');
+
+        try {
+          return await sendGeminiGenerateRequest({ prompt, systemInstruction, responseSchema, apiKey: useKey, model: useModel, temperature, maxOutputTokens, timeoutMs });
+        } catch (err) {
+          if (allowAutoModelSwitch && err && err.httpStatus === 404) {
+            const candidates = [];
+            try {
+              const live = await fetchAvailableGeminiModels(useKey);
+              live.forEach(m => { if (m.id !== useModel && !candidates.includes(m.id)) candidates.push(m.id); });
+            } catch (e) {}
+            FALLBACK_GEMINI_MODELS.forEach(m => { if (m.id !== useModel && !candidates.includes(m.id)) candidates.push(m.id); });
+
+            for (const cand of candidates.slice(0, 4)) {
+              try {
+                const res = await sendGeminiGenerateRequest({ prompt, systemInstruction, responseSchema, apiKey: useKey, model: cand, temperature, maxOutputTokens, timeoutMs });
+                if (cfg.apiKey && useKey === cfg.apiKey) saveGeminiConfig(useKey, cand);
+                return res;
+              } catch (innerErr) {
+                if (innerErr && innerErr.httpStatus !== 404) throw innerErr;
+              }
+            }
+          }
+          throw err;
         }
       }
 
@@ -5446,7 +5546,6 @@
       }
 
       async function planTripWithGemini(ctx) {
-        const { model } = getGeminiConfig();
         const extraPrefs = [];
         if (ctx.depDate) extraPrefs.push(`出發日：${ctx.depDate}`);
         if (ctx.retDate) extraPrefs.push(`返回日：${ctx.retDate}`);
@@ -5472,7 +5571,7 @@
           temperature: 0.65
         });
         const built = buildTripFromGeminiPlan(aiPlan, ctx);
-        return { trip: built, model };
+        return { trip: built, model: getGeminiConfig().model };
       }
 
       // ── 即時匯率（12 小時快取，離線自動退回預設匯率）──
@@ -8435,6 +8534,11 @@
           formEl.innerHTML = `<div><label class="block text-xs font-medium text-muted mb-1">預算 (NT$)</label><input id="metaBudget" type="number" min="0" class="ehon-input w-full h-10 px-3 py-1.5 tabular-nums" value="${Number(state.budgetTWD) || 0}" required /></div><div class="flex justify-end gap-2 pt-3 border-t border-[var(--border-ink)]"><button type="button" class="close-meta ehon-pill btn-quiet h-9 px-4 text-xs">取消</button><button type="submit" class="ehon-pill btn-accent ehon-btn-raised h-9 px-4 text-xs">儲存</button></div>`;
         } else if (mode === 'geminiKey') {
           const cfg = getGeminiConfig();
+          const cached = getCachedGeminiModels();
+          const modelOpts = (cached.length ? cached : FALLBACK_GEMINI_MODELS).slice();
+          if (cfg.model && !modelOpts.some(m => m.id === cfg.model)) {
+            modelOpts.unshift({ id: cfg.model, label: cfg.model });
+          }
           titleEl.textContent = 'Gemini AI 智慧規劃設定';
           formEl.innerHTML = `
             <div>
@@ -8445,14 +8549,16 @@
               </div>
             </div>
             <div>
-              <label for="metaGeminiModel" class="block text-xs font-medium text-muted mb-1">使用模型</label>
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <label for="metaGeminiModel" class="block text-xs font-medium text-muted">使用模型</label>
+                <button type="button" id="btnFetchGeminiModels" class="text-xs font-medium text-[var(--accent)] hover:underline">偵測可用模型</button>
+              </div>
               <select id="metaGeminiModel" class="ehon-input w-full h-10 px-3 py-1.5 text-xs">
-                <option value="gemini-2.5-flash" ${cfg.model === 'gemini-2.5-flash' ? 'selected' : ''}>gemini-2.5-flash（推薦・兼顧規劃品質與速度）</option>
-                <option value="gemini-2.5-flash-lite" ${cfg.model === 'gemini-2.5-flash-lite' ? 'selected' : ''}>gemini-2.5-flash-lite（輕量極速・節省免費額度）</option>
+                ${modelOpts.map(m => `<option value="${escapeHtml(m.id)}" ${cfg.model === m.id ? 'selected' : ''}>${escapeHtml(m.label || m.id)}</option>`).join('')}
               </select>
             </div>
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <button type="button" id="btnTestGeminiKey" class="ehon-pill btn-quiet h-9 px-3 text-xs">測試連線</button>
+              <button type="button" id="btnTestGeminiKey" class="ehon-pill btn-quiet h-9 px-3 text-xs">測試連線（自動適配模型）</button>
               <span id="geminiKeyTestStatus" class="text-xs font-medium text-muted"></span>
             </div>
             <div class="rounded-[10px] bg-[var(--washi-soft)] border border-[var(--border-ink)] p-3 text-xs text-muted space-y-1 leading-relaxed">
@@ -9290,13 +9396,46 @@
             closeModalById('metaModal');
             showToast('已清除 Gemini API Key，切回內建離線引擎');
           }
+          const syncModelSelectOptions = (models, preferredId) => {
+            const modelEl = document.getElementById('metaGeminiModel');
+            if (!modelEl || !Array.isArray(models) || !models.length) return;
+            const targetId = (preferredId && models.some(m => m.id === preferredId)) ? preferredId : models[0].id;
+            modelEl.innerHTML = models.map(m => `<option value="${escapeHtml(m.id)}" ${m.id === targetId ? 'selected' : ''}>${escapeHtml(m.label || m.id)}</option>`).join('');
+            modelEl.value = targetId;
+          };
+          if (e.target.id === 'btnFetchGeminiModels') {
+            const keyEl = document.getElementById('metaGeminiKey');
+            const modelEl = document.getElementById('metaGeminiModel');
+            const statusEl = document.getElementById('geminiKeyTestStatus');
+            const btn = e.target;
+            const testKey = keyEl ? keyEl.value.trim() : '';
+            if (!testKey) {
+              if (statusEl) { statusEl.className = 'text-xs font-medium text-[var(--accent)]'; statusEl.textContent = '請先貼上 API Key'; }
+              return;
+            }
+            btn.disabled = true;
+            if (statusEl) { statusEl.className = 'text-xs font-medium text-muted'; statusEl.textContent = '正在查詢可用模型清單...'; }
+            try {
+              const live = await fetchAvailableGeminiModels(testKey);
+              if (!live.length) throw new Error('此金鑰目前未回傳可用文字模型');
+              syncModelSelectOptions(live, modelEl ? modelEl.value : '');
+              if (statusEl) {
+                statusEl.className = 'text-xs font-medium text-[var(--positive)]';
+                statusEl.textContent = `已偵測 ${live.length} 個可用模型（推薦：${document.getElementById('metaGeminiModel').value}）`;
+              }
+            } catch (err) {
+              if (statusEl) { statusEl.className = 'text-xs font-medium text-[var(--accent)]'; statusEl.textContent = `查詢失敗：${err.message}`; }
+            } finally {
+              btn.disabled = false;
+            }
+          }
           if (e.target.id === 'btnTestGeminiKey') {
             const keyEl = document.getElementById('metaGeminiKey');
             const modelEl = document.getElementById('metaGeminiModel');
             const statusEl = document.getElementById('geminiKeyTestStatus');
             const testBtn = e.target;
             const testKey = keyEl ? keyEl.value.trim() : '';
-            const testModel = modelEl ? modelEl.value : DEFAULT_GEMINI_MODEL;
+            let testModel = modelEl ? modelEl.value : DEFAULT_GEMINI_MODEL;
             if (!testKey) {
               if (statusEl) { statusEl.className = 'text-xs font-medium text-[var(--accent)]'; statusEl.textContent = '請先貼上 API Key'; }
               return;
@@ -9304,17 +9443,57 @@
             testBtn.disabled = true;
             if (statusEl) { statusEl.className = 'text-xs font-medium text-muted'; statusEl.textContent = '測試連線中...'; }
             try {
-              await callGeminiJson({
-                prompt: '請只回覆 OK',
-                apiKey: testKey,
-                model: testModel,
-                temperature: 0,
-                maxOutputTokens: 16,
-                timeoutMs: 15000
-              });
-              if (statusEl) {
-                statusEl.className = 'text-xs font-medium text-[var(--positive)]';
-                statusEl.textContent = `連線成功（${testModel} 可用），請點儲存設定`;
+              try {
+                await sendGeminiGenerateRequest({
+                  prompt: '請只回覆 OK',
+                  apiKey: testKey,
+                  model: testModel,
+                  temperature: 0,
+                  maxOutputTokens: 16,
+                  timeoutMs: 15000
+                });
+                if (statusEl) {
+                  statusEl.className = 'text-xs font-medium text-[var(--positive)]';
+                  statusEl.textContent = `連線成功（${testModel} 可用），請點儲存設定`;
+                }
+              } catch (firstErr) {
+                if (!firstErr || firstErr.httpStatus !== 404) throw firstErr;
+                if (statusEl) { statusEl.className = 'text-xs font-medium text-muted'; statusEl.textContent = `${testModel} 404，正在自動搜尋可用模型...`; }
+                const live = await fetchAvailableGeminiModels(testKey).catch(() => []);
+                const tryPool = [];
+                live.forEach(m => { if (m.id !== testModel && !tryPool.includes(m.id)) tryPool.push(m.id); });
+                FALLBACK_GEMINI_MODELS.forEach(m => { if (m.id !== testModel && !tryPool.includes(m.id)) tryPool.push(m.id); });
+                let working = '';
+                for (const cand of tryPool.slice(0, 5)) {
+                  try {
+                    await sendGeminiGenerateRequest({
+                      prompt: '請只回覆 OK',
+                      apiKey: testKey,
+                      model: cand,
+                      temperature: 0,
+                      maxOutputTokens: 16,
+                      timeoutMs: 15000
+                    });
+                    working = cand;
+                    break;
+                  } catch (innerErr) {
+                    if (innerErr && innerErr.httpStatus !== 404) throw innerErr;
+                  }
+                }
+                if (!working) throw firstErr;
+                if (live.length) syncModelSelectOptions(live, working);
+                else if (modelEl) {
+                  if (!Array.from(modelEl.options).some(o => o.value === working)) {
+                    const opt = document.createElement('option');
+                    opt.value = working; opt.textContent = working;
+                    modelEl.prepend(opt);
+                  }
+                  modelEl.value = working;
+                }
+                if (statusEl) {
+                  statusEl.className = 'text-xs font-medium text-[var(--positive)]';
+                  statusEl.textContent = `連線成功（已自動切換至 ${working}），請點儲存設定`;
+                }
               }
             } catch (err) {
               if (statusEl) {
