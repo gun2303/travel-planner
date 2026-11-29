@@ -532,6 +532,7 @@
               <span>匯出行程檔</span>
             </button>
             <div class="border-t border-[var(--border-ink)] my-1"></div>
+            <button type="button" id="btnGeminiApiKey" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[var(--washi-soft)] flex items-center gap-2.5"></button>
             <button type="button" id="btnToggleDark" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[var(--washi-soft)] flex items-center gap-2.5"></button>
             <button type="button" id="btnToggleMotion" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[var(--washi-soft)] flex items-center gap-2.5"></button>
             <button type="button" id="btnResetTrip" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[var(--washi-soft)] flex items-center gap-2.5 text-[var(--accent)]">
@@ -567,8 +568,11 @@
             class="ehon-input w-full px-3.5 py-2.5 text-sm resize-y"
             placeholder="例：台南到高雄3天2夜，包含澄清湖、義大世界、瑞豐夜市"
           ></textarea>
-          <div class="flex items-center justify-between gap-2 text-xs text-muted">
-            <span id="tripKindHint" class="font-medium">國內行程</span>
+          <div class="flex items-center justify-between gap-2 flex-wrap text-xs text-muted">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span id="tripKindHint" class="font-medium">國內行程</span>
+              <button type="button" id="btnGeminiQuickConfig" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-ink)] bg-[var(--washi-soft)] hover:border-[var(--border-strong)] text-xs font-medium text-muted transition-colors"></button>
+            </div>
             <span class="tabular-nums"><span id="promptCharCount" class="font-medium">0</span> / 3,000 字</span>
           </div>
           <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-fade-x text-xs pb-1 pr-6">
@@ -4951,6 +4955,7 @@
         if (darkBtn) darkBtn.innerHTML = `${uiIcon(prefs.darkMode ? 'sun' : 'moon', 'ui-icon text-muted')}<span>${prefs.darkMode ? '切換淺色和紙模式' : '森林深色易讀模式'}</span>`;
         const motBtn = document.getElementById('btnToggleMotion');
         if (motBtn) motBtn.innerHTML = `${uiIcon('sliders', 'ui-icon text-muted')}<span>減少動態效果：${prefs.reduceMotion ? '開' : '關'}</span>`;
+        if (typeof updateGeminiUiStatus === 'function') updateGeminiUiStatus();
       }
 
       function saveState() {
@@ -5085,11 +5090,389 @@
         plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
         external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
         alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
-        grip: '<circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/>'
+        grip: '<circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/>',
+        key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+        cpu: '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>'
       };
       function uiIcon(name, cls = 'ui-icon') {
         const body = UI_ICON_PATHS[name] || UI_ICON_PATHS.pin;
         return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+      }
+
+      // ── Google AI Studio（Gemini API Key）設定與 AI 智慧規劃整合 ──
+      const GEMINI_KEY_STORAGE = 'tripcraft_gemini_api_key_v1';
+      const GEMINI_MODEL_STORAGE = 'tripcraft_gemini_model_v1';
+      const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+      const ALLOWED_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+
+      function getGeminiConfig() {
+        let apiKey = '';
+        let model = DEFAULT_GEMINI_MODEL;
+        try {
+          apiKey = (localStorage.getItem(GEMINI_KEY_STORAGE) || '').trim();
+          const savedModel = (localStorage.getItem(GEMINI_MODEL_STORAGE) || '').trim();
+          if (ALLOWED_GEMINI_MODELS.includes(savedModel)) model = savedModel;
+        } catch (e) {}
+        return { apiKey, model };
+      }
+
+      function saveGeminiConfig(apiKey, model) {
+        const cleanKey = String(apiKey || '').trim();
+        const cleanModel = ALLOWED_GEMINI_MODELS.includes(model) ? model : DEFAULT_GEMINI_MODEL;
+        try {
+          if (cleanKey) localStorage.setItem(GEMINI_KEY_STORAGE, cleanKey);
+          else localStorage.removeItem(GEMINI_KEY_STORAGE);
+          localStorage.setItem(GEMINI_MODEL_STORAGE, cleanModel);
+        } catch (e) {}
+        updateGeminiUiStatus();
+      }
+
+      function updateGeminiUiStatus() {
+        const { apiKey, model } = getGeminiConfig();
+        const connected = Boolean(apiKey);
+        const menuBtn = document.getElementById('btnGeminiApiKey');
+        if (menuBtn) {
+          menuBtn.innerHTML = `${uiIcon('key', connected ? 'ui-icon text-[var(--positive)]' : 'ui-icon text-muted')}<span>${connected ? 'Gemini AI（已連線）' : '設定 Gemini API Key'}</span>`;
+        }
+        const quickBtn = document.getElementById('btnGeminiQuickConfig');
+        if (quickBtn) {
+          if (connected) {
+            quickBtn.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--positive)]/40 bg-[var(--washi-soft)] hover:border-[var(--positive)] text-xs font-medium text-[var(--positive)] transition-colors';
+            quickBtn.innerHTML = `${uiIcon('cpu', 'ui-icon')}<span>Gemini AI：${escapeHtml(model)}</span>`;
+          } else {
+            quickBtn.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-ink)] bg-[var(--washi-soft)] hover:border-[var(--border-strong)] text-xs font-medium text-muted transition-colors';
+            quickBtn.innerHTML = `${uiIcon('key', 'ui-icon')}<span>內建引擎（可點此啟用 Gemini AI）</span>`;
+          }
+        }
+        const genBtn = document.getElementById('btnGenerateTrip');
+        if (genBtn && !genBtn.disabled) {
+          genBtn.innerHTML = connected
+            ? `${uiIcon('cpu', 'ui-icon')}<span>Gemini 生成行程</span>`
+            : `<span>生成行程</span>`;
+        }
+      }
+
+      function formatGeminiHttpError(status, detail) {
+        const raw = String(detail || '').trim();
+        if (status === 400 && /API key not valid|API_KEY_INVALID/i.test(raw)) return 'API 金鑰無效或格式錯誤 (400)';
+        if (status === 403) return 'API 權限或網域參照限制被拒 (403)';
+        if (status === 404) return `模型暫時無法使用 (404)`;
+        if (status === 429) return '免費額度或請求頻率達上限 (429)';
+        return raw ? `HTTP ${status}: ${raw.slice(0, 80)}` : `HTTP ${status}`;
+      }
+
+      async function callGeminiJson({ prompt, systemInstruction, responseSchema, apiKey, model, temperature = 0.7, maxOutputTokens = 8192, timeoutMs = 45000 }) {
+        const cfg = getGeminiConfig();
+        const useKey = (apiKey !== undefined ? apiKey : cfg.apiKey).trim();
+        const useModel = ALLOWED_GEMINI_MODELS.includes(model) ? model : cfg.model;
+        if (!useKey) throw new Error('尚未設定 Gemini API Key');
+
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(useModel)}:generateContent`;
+        const payload = {
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature,
+            maxOutputTokens
+          }
+        };
+        if (systemInstruction) {
+          payload.systemInstruction = { parts: [{ text: systemInstruction }] };
+        }
+        if (responseSchema) {
+          payload.generationConfig.responseMimeType = 'application/json';
+          payload.generationConfig.responseSchema = responseSchema;
+        }
+
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': useKey
+            },
+            body: JSON.stringify(payload),
+            signal: ctrl.signal
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            const msg = data && data.error && data.error.message ? data.error.message : '';
+            throw new Error(formatGeminiHttpError(res.status, msg));
+          }
+          const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
+          const rawText = Array.isArray(parts) ? parts.map(p => p.text || '').join('').trim() : '';
+          if (!rawText) throw new Error('Gemini 回傳內容為空');
+          if (!responseSchema) return rawText;
+          const cleaned = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/i, '').trim();
+          return JSON.parse(cleaned);
+        } catch (err) {
+          if (err && err.name === 'AbortError') throw new Error('請求逾時，請稍後再試');
+          throw err;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      const GEMINI_ITEM_SCHEMA = {
+        type: 'OBJECT',
+        properties: {
+          category: { type: 'STRING', enum: ['交通', '景點', '餐廳'] },
+          time: { type: 'STRING' },
+          stayMins: { type: 'INTEGER' },
+          title: { type: 'STRING' },
+          address: { type: 'STRING' },
+          hours: { type: 'STRING' },
+          cost: { type: 'STRING' },
+          transport: { type: 'STRING' },
+          mustVisit: { type: 'BOOLEAN' },
+          nearbyFood: { type: 'STRING' },
+          desc: { type: 'STRING' }
+        },
+        required: ['category', 'time', 'title', 'address', 'cost', 'desc']
+      };
+
+      const GEMINI_HOTEL_SCHEMA = {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING' },
+          address: { type: 'STRING' },
+          checkInOut: { type: 'STRING' },
+          cost: { type: 'STRING' },
+          highlights: { type: 'STRING' }
+        },
+        required: ['name', 'address', 'cost', 'highlights']
+      };
+
+      const GEMINI_TRIP_SCHEMA = {
+        type: 'OBJECT',
+        properties: {
+          title: { type: 'STRING' },
+          cityKey: { type: 'STRING' },
+          originKey: { type: 'STRING' },
+          goal: { type: 'STRING' },
+          budgetTWD: { type: 'INTEGER' },
+          days: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                dayNumber: { type: 'INTEGER' },
+                cityKey: { type: 'STRING' },
+                theme: { type: 'STRING' },
+                routeTip: { type: 'STRING' },
+                snackNotes: { type: 'ARRAY', items: { type: 'STRING' } },
+                hotel: GEMINI_HOTEL_SCHEMA,
+                items: { type: 'ARRAY', items: GEMINI_ITEM_SCHEMA }
+              },
+              required: ['dayNumber', 'theme', 'items', 'hotel']
+            }
+          }
+        },
+        required: ['title', 'cityKey', 'goal', 'budgetTWD', 'days']
+      };
+
+      const GEMINI_REGEN_DAY_SCHEMA = {
+        type: 'OBJECT',
+        properties: {
+          theme: { type: 'STRING' },
+          routeTip: { type: 'STRING' },
+          snackNotes: { type: 'ARRAY', items: { type: 'STRING' } },
+          items: { type: 'ARRAY', items: GEMINI_ITEM_SCHEMA }
+        },
+        required: ['theme', 'items']
+      };
+
+      function sanitizeGeminiItem(raw, dayIdx, itemIdx, dayCity) {
+        const cat = ['交通', '景點', '餐廳'].includes(raw && raw.category) ? raw.category : '景點';
+        const title = String((raw && raw.title) || `${dayCity}探索站`).trim();
+        const address = String((raw && raw.address) || `${dayCity} ${title}`).trim();
+        const stayNum = parseInt(raw && raw.stayMins, 10);
+        return {
+          id: `item-ai-${dayIdx + 1}-${itemIdx}-${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 5)}`,
+          category: cat,
+          time: /^\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}$/.test(String((raw && raw.time) || '').trim()) ? String(raw.time).trim() : (cat === '餐廳' ? '12:00 - 13:15' : '10:00 - 11:30'),
+          stayMins: (!isNaN(stayNum) && stayNum >= 15 && stayNum <= 480) ? stayNum : undefined,
+          title,
+          address,
+          mapsQuery: buildPlacePhotoQuery(cat, title, address || dayCity),
+          hours: String((raw && raw.hours) || '建議出發前確認營業時段').trim(),
+          cost: String((raw && raw.cost) || (cat === '餐廳' ? '約 NT$ 250 / 人' : '免費參觀或依現場公告')).trim(),
+          transport: String((raw && raw.transport) || `${dayCity}市區大眾運輸或步行前往`).trim(),
+          nearbyFood: String((raw && raw.nearbyFood) || '').trim(),
+          mustVisit: Boolean(raw && raw.mustVisit),
+          verifyUrl: '',
+          bookUrl: '',
+          desc: String((raw && raw.desc) || `推薦造訪「${title}」，可點擊導航查看位置與即時評價。`).trim(),
+          expanded: false,
+          done: false
+        };
+      }
+
+      function buildTripFromGeminiPlan(aiPlan, ctx) {
+        const cleanDest = String((aiPlan && aiPlan.cityKey) || '台南').replace(/臺/g, '台').trim();
+        const cleanOrigin = String((aiPlan && aiPlan.originKey) || (ctx.multi && ctx.multi.origin) || '').replace(/臺/g, '台').trim();
+        const cityMeta = CITY_COORDS[cleanDest] || {
+          name: cleanDest, fallbackHigh: 24, fallbackLow: 18, fallbackDesc: '晴時多雲',
+          advice: '建議依即時預報穿搭', isTaiwan: isTaiwanPlace(cleanDest)
+        };
+        const isTW = cityMeta.isTaiwan || isTaiwanPlace(cleanDest);
+        const rawDays = Array.isArray(aiPlan && aiPlan.days) && aiPlan.days.length ? aiPlan.days : [];
+        if (!rawDays.length) throw new Error('Gemini 未回傳有效每日行程');
+
+        const depDate = ctx.depDate || '';
+        const retDate = ctx.retDate || (depDate ? computeReturnDateStr(depDate, rawDays.length) : '');
+        const mode = ctx.transportMode || 'auto';
+        const isOffshoreDest = TW_ISLANDS.some(k => cleanDest.includes(k));
+        let depAir = document.getElementById('departAirportSelect').value;
+        let retAir = document.getElementById('returnAirportSelect').value;
+        if (isTW && !isOffshoreDest) {
+          depAir = 'NONE'; retAir = 'NONE';
+        } else if (isTW && isOffshoreDest) {
+          depAir = 'NONE'; retAir = 'NONE';
+        } else {
+          if (!depAir || depAir === 'NONE') depAir = 'TPE';
+          if (!retAir || retAir === 'AUTO' || retAir === 'NONE') retAir = CITY_TO_AIRPORT[cleanDest] || 'KIX';
+        }
+
+        const days = rawDays.map((rd, dIdx) => {
+          const dayCity = String((rd && rd.cityKey) || cleanDest).replace(/臺/g, '台').trim();
+          const isLastDay = dIdx === rawDays.length - 1;
+          const items = (Array.isArray(rd.items) ? rd.items : []).map((it, iIdx) => sanitizeGeminiItem(it, dIdx, iIdx, dayCity));
+
+          if (isTW && dIdx === 0 && (cleanOrigin || isOffshoreDest) && cleanOrigin !== dayCity) {
+            const hasOfficial = items.some(x => x.category === '交通' && (x.verifyUrl || x.traVerifyUrl));
+            if (!hasOfficial) {
+              buildDateCtx = { dep: depDate, ret: retDate };
+              const goTransit = buildTransitItem(cleanOrigin || '台北/高雄', dayCity, isOffshoreDest ? 'flight' : mode, false);
+              buildDateCtx = null;
+              const goObj = { id: 'item-go-' + Date.now() + '-' + dIdx, expanded: false, done: false, ...goTransit };
+              const tIdx = items.findIndex(x => x.category === '交通');
+              if (tIdx !== -1) items[tIdx] = goObj; else items.unshift(goObj);
+            }
+          }
+          if (isTW && isLastDay && (rawDays.length >= 2 || cleanOrigin || isOffshoreDest) && cleanOrigin && cleanOrigin !== dayCity) {
+            const hasRetOfficial = items.some(x => x.category === '交通' && (x.verifyUrl || x.traVerifyUrl) && !String(x.id).startsWith('item-go-'));
+            if (!hasRetOfficial) {
+              buildDateCtx = { dep: depDate, ret: retDate };
+              const backTransit = buildTransitItem(cleanOrigin, dayCity, isOffshoreDest ? 'flight' : mode, true);
+              buildDateCtx = null;
+              const backObj = { id: 'item-back-' + Date.now() + '-' + dIdx, expanded: false, done: false, ...backTransit };
+              items.push(backObj);
+            }
+          }
+
+          const h = (rd && rd.hotel) || {};
+          const dayHotel = (isLastDay && rawDays.length >= 2)
+            ? { name: `今日返程（無須過夜）`, address: `${dayCity} → ${cleanOrigin || '溫暖的家'}`, checkInOut: '11:00 前退房', cost: '-', highlights: '退房後可先寄放行李，輕鬆採買伴手禮後再返程。', bookingRef: '' }
+            : {
+                name: String(h.name || `${dayCity}精選旅宿`).trim(),
+                address: String(h.address || `${dayCity}市中心`).trim(),
+                checkInOut: String(h.checkInOut || '入住 15:00 / 退房 11:00').trim(),
+                cost: String(h.cost || (isTW ? '約 NT$ 3,200 / 晚' : '約 NT$ 4,500 / 晚')).trim(),
+                highlights: String(h.highlights || '交通便利、鄰近主要商圈與景點。').trim(),
+                bookingRef: ''
+              };
+
+          return {
+            id: 'day-' + (dIdx + 1) + '-' + Date.now() + '-' + dIdx,
+            dayNumber: dIdx + 1,
+            dateLabel: depDate ? addDaysToDateStr(depDate, dIdx) : ('第 ' + (dIdx + 1) + ' 天'),
+            cityKey: dayCity,
+            theme: String(rd.theme || `${dayCity}漫遊`).trim(),
+            routeTip: String(rd.routeTip || '').trim(),
+            snackNotes: Array.isArray(rd.snackNotes) ? rd.snackNotes.filter(Boolean).map(s => String(s).trim()) : [],
+            hotel: dayHotel,
+            items
+          };
+        });
+
+        const slotEl = document.getElementById('departSlotSelect');
+        const prefSlot = (slotEl && slotEl.value) || 'morning';
+        const flights = (depAir === 'NONE' || retAir === 'NONE')
+          ? { outboundAirline: '國內陸路移動', outboundNo: '-', outboundTime: '-', returnAirline: '國內陸路移動', returnNo: '-', returnTime: '-', pnr: '' }
+          : (() => {
+              const sugg = getSuggestedFlights(depAir, retAir);
+              const picked = sugg.find(s => s.slot === prefSlot) || sugg[0];
+              if (picked) return { outboundAirline: picked.airline, outboundNo: picked.outNo, outboundTime: picked.outTime, returnAirline: picked.airline, returnNo: picked.retNo, returnTime: picked.retTime, pnr: '' };
+              return { outboundAirline: '中華航空', outboundNo: 'CI156', outboundTime: '08:05 - 11:35', returnAirline: '中華航空', returnNo: 'CI157', returnTime: '12:50 - 15:00', pnr: '' };
+            })();
+
+        const builtTrip = {
+          id: 'trip-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          title: String(aiPlan.title || `${cleanDest} ${days.length}天${Math.max(0, days.length - 1)}夜之旅`).trim(),
+          originKey: cleanOrigin,
+          cityKey: cleanDest,
+          cityLabel: cityMeta.name,
+          transportMode: mode,
+          departAirport: depAir,
+          returnAirport: retAir,
+          departDate: depDate,
+          returnDate: retDate,
+          dates: (depDate && retDate) ? `${depDate} ～ ${retDate}` : '點「編輯」設定出發日期即可倒數',
+          goal: String(aiPlan.goal || ctx.text).trim(),
+          travelers: 1,
+          flights,
+          budgetTWD: Math.max(2000, parseInt(aiPlan.budgetTWD, 10) || (isTW ? days.length * 5000 : days.length * 10000)),
+          hotel: Object.assign({ bookingRef: '', roomType: '雙人房 / 親子房' }, days[0].hotel),
+          days,
+          expenses: [],
+          memo: '由 Gemini AI 依需求量身規劃，可隨時點「編輯」或「換掉」微調單站或整天內容。',
+          lists: {
+            todo: [
+              { id: 'td-1', text: '確認飯店與車票／機票訂位代號', done: false },
+              { id: 'td-2', text: '下載離線地圖與交通 App', done: false }
+            ],
+            predepart: isTW ? [
+              { id: 'pd-1', text: '預訂高鐵早鳥票／台鐵車票', done: false },
+              { id: 'pd-2', text: '確認悠遊卡／一卡通餘額', done: false }
+            ] : [
+              { id: 'pd-1', text: '檢查護照效期（需 6 個月以上）', done: false },
+              { id: 'pd-2', text: '購買漫遊 eSIM／換匯', done: false }
+            ],
+            luggage: [
+              { id: 'lg-1', text: '換洗衣物、薄外套與好走的鞋', done: false },
+              { id: 'lg-2', text: '行動電源、充電線與雨傘', done: false },
+              { id: 'lg-3', text: '身分證／健保卡／常備藥品', done: false }
+            ]
+          }
+        };
+        ensureHotelLastStop(builtTrip);
+        if (!isTW && depAir !== 'NONE' && retAir !== 'NONE') {
+          syncItineraryWithFlights(builtTrip);
+        }
+        rescheduleTrip(builtTrip, 'generate');
+        return normalizeTrip(builtTrip) || builtTrip;
+      }
+
+      async function planTripWithGemini(ctx) {
+        const { model } = getGeminiConfig();
+        const extraPrefs = [];
+        if (ctx.depDate) extraPrefs.push(`出發日：${ctx.depDate}`);
+        if (ctx.retDate) extraPrefs.push(`返回日：${ctx.retDate}`);
+        if (ctx.transportMode && ctx.transportMode !== 'auto') extraPrefs.push(`主要交通偏好：${ctx.transportMode}`);
+        const hsrOrig = document.getElementById('hsrOriginSelect') && document.getElementById('hsrOriginSelect').value;
+        if (hsrOrig) extraPrefs.push(`預設國內出發地參考：${hsrOrig}`);
+        if (ctx.isRoundIsland && ctx.multi && ctx.multi.legs) {
+          extraPrefs.push(`台灣環島指定路線順序：${ctx.multi.origin} → ${ctx.multi.legs.map(l => `${l.city}(${l.days}天)`).join(' → ')} → ${ctx.multi.origin}`);
+        }
+        const sysPrompt = [
+          '你是專業繁體中文旅遊規劃師，請嚴格依據 JSON Schema 產出務實、順路、地理集中不走回頭路的多日自由行行程。',
+          '規則：',
+          '1. 全部內容使用台灣慣用繁體中文；景點與餐廳名稱請填「真實、完整、可於維基百科與 Google 地圖搜尋到的正式名稱」，避免自行拼字或加多餘前綴（例：用「赤崁樓」「清水寺」，不要寫「【必去】赤崁樓」）。',
+          '2. 每天安排 4 到 6 個項目，時間（HH:MM - HH:MM）須依序合理遞增，並考量實際營業時間（夜市排晚上、早市/咖啡廳/午餐/晚餐分類正確）。',
+          '3. category 僅能為 交通、景點、餐廳；不要把飯店入住放進 items（請填在每日 hotel 欄位即可）。',
+          '4. 若最後一天需返程回家（2 天以上行程），請排上午與午餐後留白搭車/搭機返程；snackNotes 列出 2~3 項當日順路散步小點。'
+        ].join('\n');
+        const userPrompt = `使用者旅遊需求：\n${ctx.text}\n\n補充設定：\n${extraPrefs.join('、') || '無額外限制，請依需求自動判斷天數（預設 3 天 2 夜）與出發地。'}`;
+        const aiPlan = await callGeminiJson({
+          prompt: userPrompt,
+          systemInstruction: sysPrompt,
+          responseSchema: GEMINI_TRIP_SCHEMA,
+          temperature: 0.65
+        });
+        const built = buildTripFromGeminiPlan(aiPlan, ctx);
+        return { trip: built, model };
       }
 
       // ── 即時匯率（12 小時快取，離線自動退回預設匯率）──
@@ -7492,11 +7875,11 @@
         }
       }
 
-      function handlePromptGeneration(promptText) {
+      function preparePromptGenerationContext(promptText) {
         const _wEl = document.getElementById('promptInlineWarn');
         if (_wEl) _wEl.classList.add('hidden');
         const text = (promptText || '').trim();
-        if (!text) { showToast('請輸入旅遊需求！'); return; }
+        if (!text) { showToast('請輸入旅遊需求！'); return null; }
 
         const normText = text.replace(/臺/g, '台');
         const isRoundIsland = isRoundIslandPrompt(normText);
@@ -7557,7 +7940,7 @@
             showToast(`🔄 環島行程請先設定【${missingRi.join('、')}】！`);
             const focusTarget = document.getElementById(firstFocusId);
             if (focusTarget) setTimeout(() => { focusTarget.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (focusTarget.focus) setTimeout(() => focusTarget.focus(), 220); }, 150);
-            return;
+            return null;
           }
 
           let riDays = extractDayCountFromText(normText, 2, 21);
@@ -7603,9 +7986,16 @@
             showToast(`✈️ 請先選擇【${missing.join('、')}】再生成行程！`);
             const targetEl = document.getElementById(firstMissingId);
             if (targetEl) setTimeout(() => { targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => targetEl.focus(), 250); }, 180);
-            return;
+            return null;
           }
         }
+        return { text, normText, isRoundIsland, multi, transportMode, depDate, retDate };
+      }
+
+      function handlePromptGeneration(promptText, precomputedCtx) {
+        const ctx = precomputedCtx || preparePromptGenerationContext(promptText);
+        if (!ctx) return;
+        let { text, normText, isRoundIsland, multi, transportMode, depDate, retDate } = ctx;
 
         if (multi) {
           const combinedDays = [];
@@ -7822,6 +8212,103 @@
         saveState(); renderAll(true); closeModalById('regenModal');
       }
 
+      async function regenerateWithGemini(rawFeedback) {
+        const feedback = rawFeedback || '換成不同風格但同樣順路的優質推薦';
+        const targetDayIdx = regenContext.dayIndex != null ? regenContext.dayIndex : activeDayIndex;
+        const targetDay = state.days[targetDayIdx];
+        if (!targetDay) return false;
+        const dayCity = targetDay.cityKey || state.cityKey;
+
+        if (regenContext.type === 'hotel') {
+          const curH = targetDay.hotel || {};
+          const prompt = `旅遊城市：${dayCity}\nDay ${targetDay.dayNumber}（${targetDay.theme || ''}）目前住宿：${curH.name || '未指定'}\n使用者調整需求：${feedback}\n請推薦 1 間更符合需求的真實飯店或旅宿，全繁體中文並依 JSON Schema 回傳。`;
+          const aiHotel = await callGeminiJson({
+            prompt,
+            systemInstruction: '你是台灣繁體中文旅遊顧問，請推薦真實存在的飯店並附合理地址、入住退房時間、預估每晚台幣價格與特色亮點。',
+            responseSchema: GEMINI_HOTEL_SCHEMA,
+            temperature: 0.7
+          });
+          runWithUndo(() => {
+            targetDay.hotel = {
+              name: String(aiHotel.name || `${dayCity}精選飯店`).trim(),
+              address: String(aiHotel.address || dayCity).trim(),
+              checkInOut: String(aiHotel.checkInOut || '入住 15:00 / 退房 11:00').trim(),
+              cost: String(aiHotel.cost || '依訂房方案').trim(),
+              highlights: String(aiHotel.highlights || '依 Gemini 智慧推薦更換。').trim(),
+              bookingRef: ''
+            };
+            syncHotelToDayCard(targetDay, targetDayIdx);
+            saveState(); renderAll(true); closeModalById('regenModal');
+            showToast(`Gemini 已將 Day ${targetDay.dayNumber} 住宿更新為「${targetDay.hotel.name}」`);
+          });
+          return true;
+        }
+
+        if (regenContext.type === 'item') {
+          const idx = targetDay.items.findIndex(x => x.id === regenContext.itemId);
+          if (idx === -1) return false;
+          const cur = targetDay.items[idx];
+          if (cur.category === '飯店') return false;
+          const dayNames = targetDay.items.map(x => `${x.time} [${x.category}] ${cleanEntityName(x.title)}`).join('；');
+          const prompt = `城市：${dayCity}\n當日行程脈絡：${dayNames}\n欲替換項目：${cur.time} [${cur.category}] ${cur.title}\n使用者調整需求：${feedback}\n請推薦 1 個更適合的真實替代地點或餐廳（保留同時段節奏，避免與當日既有項目重複）。`;
+          const aiItem = await callGeminiJson({
+            prompt,
+            systemInstruction: '你是台灣繁體中文旅遊顧問，請依 JSON Schema 回傳單一替代行程項目。景點/餐廳名稱須為真實正式名稱以利地圖與維基百科搜尋。',
+            responseSchema: GEMINI_ITEM_SCHEMA,
+            temperature: 0.75
+          });
+          runWithUndo(() => {
+            const sanitized = sanitizeGeminiItem(aiItem, targetDayIdx, idx, dayCity);
+            targetDay.items[idx] = {
+              ...cur,
+              category: sanitized.category,
+              title: sanitized.title,
+              address: sanitized.address,
+              hours: sanitized.hours,
+              cost: sanitized.cost,
+              transport: sanitized.transport,
+              nearbyFood: sanitized.nearbyFood,
+              desc: sanitized.desc,
+              mapsQuery: sanitized.mapsQuery,
+              verifyUrl: '',
+              bookUrl: '',
+              time: cur.time
+            };
+            saveState(); renderAll(true); closeModalById('regenModal');
+            showToast(`Gemini 已替換為「${sanitized.title}」`);
+          });
+          return true;
+        }
+
+        if (regenContext.type === 'day') {
+          const keepTransitGo = targetDay.items.find(x => String(x.id || '').startsWith('item-go-') || /^item-flight-out-/.test(String(x.id || '')));
+          const keepTransitBack = targetDay.items.find(x => String(x.id || '').startsWith('item-back-') || /^item-flight-ret-/.test(String(x.id || '')));
+          const otherDays = state.days.filter((_, i) => i !== targetDayIdx).flatMap(d => d.items.map(x => cleanEntityName(x.title))).slice(0, 15).join('、');
+          const prompt = `城市：${dayCity}\n重生成對象：Day ${targetDay.dayNumber}（原主題：${targetDay.theme || ''}）\n其他天已安排地點（避免重複）：${otherDays || '無'}\n使用者調整需求：${feedback}\n請重新規劃 4~5 個順路景點與餐廳項目（category 限 景點 或 餐廳）。`;
+          const aiDay = await callGeminiJson({
+            prompt,
+            systemInstruction: '你是台灣繁體中文旅遊顧問，請依 JSON Schema 重新規劃當日景點與美食路線，確保地理順路、名稱真實、時間從早到晚合理遞增。',
+            responseSchema: GEMINI_REGEN_DAY_SCHEMA,
+            temperature: 0.75
+          });
+          runWithUndo(() => {
+            const freshItems = (Array.isArray(aiDay.items) ? aiDay.items : []).map((it, mIdx) => sanitizeGeminiItem(it, targetDayIdx, mIdx, dayCity));
+            if (keepTransitGo) freshItems.unshift(keepTransitGo);
+            if (keepTransitBack) freshItems.push(keepTransitBack);
+            targetDay.theme = String(aiDay.theme || targetDay.theme || `${dayCity}探索`).trim();
+            if (aiDay.routeTip) targetDay.routeTip = String(aiDay.routeTip).trim();
+            if (Array.isArray(aiDay.snackNotes) && aiDay.snackNotes.length) targetDay.snackNotes = aiDay.snackNotes.map(s => String(s).trim());
+            targetDay.items = freshItems;
+            ensureHotelLastStop(state);
+            rescheduleDay(state, targetDayIdx, 'order');
+            saveState(); renderAll(true); closeModalById('regenModal');
+            showToast(`Gemini 已重生成 Day ${targetDay.dayNumber}`);
+          });
+          return true;
+        }
+        return false;
+      }
+
       function deleteActiveDay() {
         if (state.days.length <= 1) { showToast('至少須保留 1 天行程'); return; }
         runWithUndo(() => {
@@ -7946,6 +8433,42 @@
         } else if (mode === 'budget') {
           titleEl.textContent = '設定總預算';
           formEl.innerHTML = `<div><label class="block text-xs font-medium text-muted mb-1">預算 (NT$)</label><input id="metaBudget" type="number" min="0" class="ehon-input w-full h-10 px-3 py-1.5 tabular-nums" value="${Number(state.budgetTWD) || 0}" required /></div><div class="flex justify-end gap-2 pt-3 border-t border-[var(--border-ink)]"><button type="button" class="close-meta ehon-pill btn-quiet h-9 px-4 text-xs">取消</button><button type="submit" class="ehon-pill btn-accent ehon-btn-raised h-9 px-4 text-xs">儲存</button></div>`;
+        } else if (mode === 'geminiKey') {
+          const cfg = getGeminiConfig();
+          titleEl.textContent = 'Gemini AI 智慧規劃設定';
+          formEl.innerHTML = `
+            <div>
+              <label for="metaGeminiKey" class="block text-xs font-medium text-muted mb-1">Google AI Studio API Key（免費方案可用）</label>
+              <div class="flex items-center gap-2">
+                <input id="metaGeminiKey" type="password" autocomplete="off" spellcheck="false" class="ehon-input flex-1 min-w-0 h-10 px-3 py-1.5 font-mono text-xs" placeholder="貼上 AIza... 開頭的 Gemini API Key" value="${escapeHtml(cfg.apiKey)}" />
+                <button type="button" id="btnToggleGeminiKeyVis" class="ehon-pill btn-quiet h-10 px-3 text-xs shrink-0">顯示</button>
+              </div>
+            </div>
+            <div>
+              <label for="metaGeminiModel" class="block text-xs font-medium text-muted mb-1">使用模型</label>
+              <select id="metaGeminiModel" class="ehon-input w-full h-10 px-3 py-1.5 text-xs">
+                <option value="gemini-2.5-flash" ${cfg.model === 'gemini-2.5-flash' ? 'selected' : ''}>gemini-2.5-flash（推薦・兼顧規劃品質與速度）</option>
+                <option value="gemini-2.5-flash-lite" ${cfg.model === 'gemini-2.5-flash-lite' ? 'selected' : ''}>gemini-2.5-flash-lite（輕量極速・節省免費額度）</option>
+              </select>
+            </div>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <button type="button" id="btnTestGeminiKey" class="ehon-pill btn-quiet h-9 px-3 text-xs">測試連線</button>
+              <span id="geminiKeyTestStatus" class="text-xs font-medium text-muted"></span>
+            </div>
+            <div class="rounded-[10px] bg-[var(--washi-soft)] border border-[var(--border-ink)] p-3 text-xs text-muted space-y-1 leading-relaxed">
+              <div class="font-medium text-[var(--ink)]">安全與使用說明</div>
+              <div>・金鑰僅儲存於這台裝置的瀏覽器 localStorage，不會上傳或寫入 GitHub。</div>
+              <div>・未設定金鑰或 API 額度達上限時，會自動切換為內建離線規劃引擎，所有景點照片仍由維基百科免費載入。</div>
+              <div>・建議至 Google Cloud Console 設定 HTTP 參照網址限制為 <code class="px-1 py-0.5 rounded bg-[var(--washi-elevated)]">https://gun2303.github.io/*</code>。</div>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-3 border-t border-[var(--border-ink)]">
+              <button type="button" id="btnClearGeminiKey" class="ehon-pill btn-quiet h-9 px-3 text-xs text-[var(--accent)]">清除金鑰</button>
+              <div class="flex gap-2">
+                <button type="button" class="close-meta ehon-pill btn-quiet h-9 px-4 text-xs">取消</button>
+                <button type="submit" class="ehon-pill btn-accent ehon-btn-raised h-9 px-4 text-xs">儲存設定</button>
+              </div>
+            </div>
+          `;
         }
         openModalById('metaModal');
       }
@@ -8040,7 +8563,15 @@
           moreBtn.setAttribute('aria-expanded', 'false');
         });
 
-        // 深色模式 & 減少動畫開關
+        // Gemini AI API Key 設定、深色模式 & 減少動畫開關
+        document.getElementById('btnGeminiApiKey').addEventListener('click', () => {
+          moreMenu.classList.add('hidden');
+          moreBtn.setAttribute('aria-expanded', 'false');
+          openMetaModal('geminiKey');
+        });
+        document.getElementById('btnGeminiQuickConfig').addEventListener('click', () => {
+          openMetaModal('geminiKey');
+        });
         document.getElementById('btnToggleDark').addEventListener('click', () => {
           prefs.darkMode = !prefs.darkMode;
           savePrefs(); applyVisualPrefs(); renderExpenses();
@@ -8104,15 +8635,53 @@
           if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => el.focus(), 250); }
         });
 
-        const runGeneration = (text) => {
+        let isGeneratingTrip = false;
+        const runGeneration = async (text) => {
+          if (isGeneratingTrip) return;
+          const ctx = preparePromptGenerationContext(text);
+          if (!ctx) return;
+
+          const finishSuccess = (prevId, prevRef) => {
+            if (state !== prevRef || state.id !== prevId) {
+              datesTouchedSinceGen = false;
+              closePlanner();
+              window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+            }
+          };
+
+          const { apiKey } = getGeminiConfig();
           const prevId = state.id;
           const prevRef = state;
-          runWithUndo(() => handlePromptGeneration(text));
-          if (state !== prevRef || state.id !== prevId) {
-            datesTouchedSinceGen = false;
-            closePlanner();
-            window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+
+          if (apiKey && navigator.onLine !== false) {
+            isGeneratingTrip = true;
+            const genBtn = document.getElementById('btnGenerateTrip');
+            if (genBtn) {
+              genBtn.disabled = true;
+              genBtn.classList.add('opacity-70', 'cursor-wait');
+              genBtn.innerHTML = `${uiIcon('cpu', 'ui-icon animate-spin')}<span>Gemini 規劃中...</span>`;
+            }
+            try {
+              const { trip, model } = await planTripWithGemini(ctx);
+              runWithUndo(() => {
+                commitGeneratedTrip(trip, `Gemini（${model}）已為您規劃「${trip.cityKey}」行程`);
+              });
+              finishSuccess(prevId, prevRef);
+              return;
+            } catch (err) {
+              showToast(`Gemini 連線失敗（${err.message}），已切換內建引擎生成`);
+            } finally {
+              isGeneratingTrip = false;
+              if (genBtn) {
+                genBtn.disabled = false;
+                genBtn.classList.remove('opacity-70', 'cursor-wait');
+              }
+              updateGeminiUiStatus();
+            }
           }
+
+          runWithUndo(() => handlePromptGeneration(text, ctx));
+          finishSuccess(prevId, prevRef);
         };
         document.getElementById('btnGenerateTrip').addEventListener('click', () => runGeneration(promptInput.value));
         promptInput.addEventListener('keydown', (e) => {
@@ -8664,7 +9233,40 @@
         document.getElementById('btnCloseRegenModal').addEventListener('click', () => closeModalById('regenModal'));
         document.getElementById('btnCancelRegen').addEventListener('click', () => closeModalById('regenModal'));
         document.getElementById('regenReasonChips').addEventListener('click', (e) => { const c = e.target.closest('.regen-chip'); if (c) document.getElementById('regenFeedbackInput').value = c.getAttribute('data-reason'); });
-        document.getElementById('btnConfirmRegen').addEventListener('click', () => runWithUndo(executeRegeneration));
+        let isRegenerating = false;
+        document.getElementById('btnConfirmRegen').addEventListener('click', async () => {
+          if (isRegenerating || !regenContext) return;
+          const rawFeedback = document.getElementById('regenFeedbackInput').value.trim();
+          const day = state.days[regenContext.dayIndex != null ? regenContext.dayIndex : activeDayIndex];
+          const curItem = (regenContext.type === 'item' && day) ? day.items.find(x => x.id === regenContext.itemId) : null;
+          const isExplicitTransitSwitch = Boolean(curItem && curItem.category === '交通' && (rawFeedback.includes('高鐵') || rawFeedback.includes('火車') || rawFeedback.includes('開車')));
+
+          const { apiKey } = getGeminiConfig();
+          if (apiKey && navigator.onLine !== false && !isExplicitTransitSwitch) {
+            isRegenerating = true;
+            const btn = document.getElementById('btnConfirmRegen');
+            const origText = btn ? btn.textContent : '重新生成';
+            if (btn) {
+              btn.disabled = true;
+              btn.classList.add('opacity-70', 'cursor-wait');
+              btn.textContent = 'Gemini 調整中...';
+            }
+            try {
+              const handled = await regenerateWithGemini(rawFeedback);
+              if (handled) return;
+            } catch (err) {
+              showToast(`Gemini 調整失敗（${err.message}），改用內建推薦`);
+            } finally {
+              isRegenerating = false;
+              if (btn) {
+                btn.disabled = false;
+                btn.classList.remove('opacity-70', 'cursor-wait');
+                btn.textContent = origText;
+              }
+            }
+          }
+          runWithUndo(executeRegeneration);
+        });
 
         document.getElementById('btnEditTripMeta').addEventListener('click', () => openMetaModal('trip'));
         document.getElementById('btnEditFlight').addEventListener('click', () => openMetaModal('flight'));
@@ -8672,12 +9274,68 @@
         document.getElementById('btnEditDayTheme').addEventListener('click', () => openMetaModal('day'));
         document.getElementById('btnEditBudget').addEventListener('click', () => openMetaModal('budget'));
         document.getElementById('btnCloseMetaModal').addEventListener('click', () => closeModalById('metaModal'));
-        document.getElementById('metaModalForm').addEventListener('click', (e) => {
+        document.getElementById('metaModalForm').addEventListener('click', async (e) => {
           if (e.target.classList.contains('close-meta')) closeModalById('metaModal');
           if (e.target.id === 'btnMetaDeleteDay') { closeModalById('metaModal'); deleteActiveDay(); }
+          if (e.target.id === 'btnToggleGeminiKeyVis') {
+            const inp = document.getElementById('metaGeminiKey');
+            if (inp) {
+              const show = inp.type === 'password';
+              inp.type = show ? 'text' : 'password';
+              e.target.textContent = show ? '隱藏' : '顯示';
+            }
+          }
+          if (e.target.id === 'btnClearGeminiKey') {
+            saveGeminiConfig('', DEFAULT_GEMINI_MODEL);
+            closeModalById('metaModal');
+            showToast('已清除 Gemini API Key，切回內建離線引擎');
+          }
+          if (e.target.id === 'btnTestGeminiKey') {
+            const keyEl = document.getElementById('metaGeminiKey');
+            const modelEl = document.getElementById('metaGeminiModel');
+            const statusEl = document.getElementById('geminiKeyTestStatus');
+            const testBtn = e.target;
+            const testKey = keyEl ? keyEl.value.trim() : '';
+            const testModel = modelEl ? modelEl.value : DEFAULT_GEMINI_MODEL;
+            if (!testKey) {
+              if (statusEl) { statusEl.className = 'text-xs font-medium text-[var(--accent)]'; statusEl.textContent = '請先貼上 API Key'; }
+              return;
+            }
+            testBtn.disabled = true;
+            if (statusEl) { statusEl.className = 'text-xs font-medium text-muted'; statusEl.textContent = '測試連線中...'; }
+            try {
+              await callGeminiJson({
+                prompt: '請只回覆 OK',
+                apiKey: testKey,
+                model: testModel,
+                temperature: 0,
+                maxOutputTokens: 16,
+                timeoutMs: 15000
+              });
+              if (statusEl) {
+                statusEl.className = 'text-xs font-medium text-[var(--positive)]';
+                statusEl.textContent = `連線成功（${testModel} 可用），請點儲存設定`;
+              }
+            } catch (err) {
+              if (statusEl) {
+                statusEl.className = 'text-xs font-medium text-[var(--accent)]';
+                statusEl.textContent = `測試失敗：${err.message}`;
+              }
+            } finally {
+              testBtn.disabled = false;
+            }
+          }
         });
         document.getElementById('metaModalForm').addEventListener('submit', (e) => {
           e.preventDefault();
+          if (currentMetaMode === 'geminiKey') {
+            const newKey = (document.getElementById('metaGeminiKey') && document.getElementById('metaGeminiKey').value.trim()) || '';
+            const newModel = (document.getElementById('metaGeminiModel') && document.getElementById('metaGeminiModel').value) || DEFAULT_GEMINI_MODEL;
+            saveGeminiConfig(newKey, newModel);
+            closeModalById('metaModal');
+            showToast(newKey ? `已儲存 Gemini AI 設定（${newModel}）` : '已停用 Gemini AI，改用內建引擎');
+            return;
+          }
           if (currentMetaMode === 'trip') {
             state.title = document.getElementById('metaTripTitle').value.trim();
             const newDep = document.getElementById('metaDepDate').value;
