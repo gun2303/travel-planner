@@ -5230,6 +5230,7 @@
         if (status === 403) return 'API 權限或網域參照限制被拒 (403)';
         if (status === 404) return raw ? `模型暫時無法使用 (404): ${raw.slice(0, 90)}` : '模型暫時無法使用 (404)';
         if (status === 429) return '免費額度或請求頻率達上限 (429)';
+        if (status === 503) return 'Google 該模型目前尖峰壅塞 (503)';
         return raw ? `HTTP ${status}: ${raw.slice(0, 80)}` : `HTTP ${status}`;
       }
 
@@ -5292,7 +5293,8 @@
         try {
           return await sendGeminiGenerateRequest({ prompt, systemInstruction, responseSchema, apiKey: useKey, model: useModel, temperature, maxOutputTokens, timeoutMs });
         } catch (err) {
-          if (allowAutoModelSwitch && err && err.httpStatus === 404) {
+          const isSwitchable = err && (err.httpStatus === 404 || err.httpStatus === 503 || err.httpStatus === 429);
+          if (allowAutoModelSwitch && isSwitchable) {
             const candidates = [];
             try {
               const live = await fetchAvailableGeminiModels(useKey);
@@ -5303,10 +5305,10 @@
             for (const cand of candidates.slice(0, 4)) {
               try {
                 const res = await sendGeminiGenerateRequest({ prompt, systemInstruction, responseSchema, apiKey: useKey, model: cand, temperature, maxOutputTokens, timeoutMs });
-                if (cfg.apiKey && useKey === cfg.apiKey) saveGeminiConfig(useKey, cand);
+                if (cfg.apiKey && useKey === cfg.apiKey && err.httpStatus === 404) saveGeminiConfig(useKey, cand);
                 return res;
               } catch (innerErr) {
-                if (innerErr && innerErr.httpStatus !== 404) throw innerErr;
+                if (innerErr && ![404, 503, 429].includes(innerErr.httpStatus)) throw innerErr;
               }
             }
           }
@@ -9468,8 +9470,10 @@
                   statusEl.textContent = `連線成功（${testModel} 可用），請點儲存設定`;
                 }
               } catch (firstErr) {
-                if (!firstErr || firstErr.httpStatus !== 404) throw firstErr;
-                if (statusEl) { statusEl.className = 'text-xs font-medium text-muted'; statusEl.textContent = `${testModel} 404，正在切換其他可用模型...`; }
+                const retryable = firstErr && [404, 503, 429].includes(firstErr.httpStatus);
+                if (!retryable) throw firstErr;
+                const reasonLabel = firstErr.httpStatus === 503 ? '尖峰壅塞 (503)' : firstErr.httpStatus === 429 ? '額度受限 (429)' : '無法使用 (404)';
+                if (statusEl) { statusEl.className = 'text-xs font-medium text-muted'; statusEl.textContent = `${testModel} ${reasonLabel}，自動改試其他可用模型...`; }
                 const tryPool = [];
                 live.forEach(m => { if (m.id !== testModel && !tryPool.includes(m.id)) tryPool.push(m.id); });
                 FALLBACK_GEMINI_MODELS.forEach(m => { if (m.id !== testModel && !tryPool.includes(m.id)) tryPool.push(m.id); });
@@ -9487,7 +9491,7 @@
                     working = cand;
                     break;
                   } catch (innerErr) {
-                    if (innerErr && innerErr.httpStatus !== 404) throw innerErr;
+                    if (innerErr && ![404, 503, 429].includes(innerErr.httpStatus)) throw innerErr;
                   }
                 }
                 if (!working) throw firstErr;
