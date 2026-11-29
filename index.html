@@ -534,10 +534,6 @@
             <div class="border-t border-[var(--border-ink)] my-1"></div>
             <button type="button" id="btnToggleDark" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[var(--washi-soft)] flex items-center gap-2.5"></button>
             <button type="button" id="btnToggleMotion" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[var(--washi-soft)] flex items-center gap-2.5"></button>
-            <button type="button" id="btnGmapsApiKey" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[var(--washi-soft)] flex items-center gap-2.5">
-              <svg class="ui-icon text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
-              <span>Google Maps 照片 Key</span>
-            </button>
             <button type="button" id="btnResetTrip" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[var(--washi-soft)] flex items-center gap-2.5 text-[var(--accent)]">
               <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
               <span>恢復預設行程</span>
@@ -5136,44 +5132,14 @@
         }
       }
 
-      const GMAPS_KEY_STORAGE = 'tripcraft_gmaps_api_key_v1';
-      const GMAPS_PHOTO_CACHE_KEY = 'tripcraft_gmaps_photo_cache_v1';
       const FREE_PHOTO_CACHE_KEY = 'tripcraft_free_photo_cache_v1';
-      const GMAPS_PHOTO_CACHE = (() => {
-        try {
-          const parsed = JSON.parse(localStorage.getItem(GMAPS_PHOTO_CACHE_KEY) || '{}');
-          return (parsed && typeof parsed === 'object') ? parsed : {};
-        } catch (e) { return {}; }
-      })();
       const FREE_PHOTO_CACHE = (() => {
         try {
           const parsed = JSON.parse(localStorage.getItem(FREE_PHOTO_CACHE_KEY) || '{}');
           return (parsed && typeof parsed === 'object') ? parsed : {};
         } catch (e) { return {}; }
       })();
-      const GMAPS_INFLIGHT = new Map();
       const FREE_PHOTO_INFLIGHT = new Map();
-      let gmapsKeyFailed = false;
-      let gmapsFailNotified = false;
-
-      function getGmapsApiKey() {
-        try {
-          const u = new URLSearchParams(window.location.search).get('gmap_key');
-          if (u && u.trim()) {
-            localStorage.setItem(GMAPS_KEY_STORAGE, u.trim());
-            return u.trim();
-          }
-          return (localStorage.getItem(GMAPS_KEY_STORAGE) || '').trim();
-        } catch (e) { return ''; }
-      }
-
-      function saveGmapsPhotoCache() {
-        try {
-          const keys = Object.keys(GMAPS_PHOTO_CACHE);
-          if (keys.length > 160) keys.slice(0, keys.length - 120).forEach(k => delete GMAPS_PHOTO_CACHE[k]);
-          localStorage.setItem(GMAPS_PHOTO_CACHE_KEY, JSON.stringify(GMAPS_PHOTO_CACHE));
-        } catch (e) {}
-      }
 
       function saveFreePhotoCache() {
         try {
@@ -5209,61 +5175,11 @@
 
       function getSpotPhotoUrl(cat, title, queryOverride) {
         const q = String(queryOverride || buildPlacePhotoQuery(cat, title)).trim();
-        const gCached = q && GMAPS_PHOTO_CACHE[q];
-        if (gCached && gCached.url && gCached.url !== 'NONE' && (Date.now() - (gCached.ts || 0)) < 7 * 86400 * 1000) {
-          return gCached.url;
-        }
         const fCached = q && FREE_PHOTO_CACHE[q];
         if (fCached && fCached.url && fCached.url !== 'NONE' && (Date.now() - (fCached.ts || 0)) < 7 * 86400 * 1000) {
           return fCached.url;
         }
         return makeEhonPhotoFallback(cat, cleanEntityName(title) || title);
-      }
-
-      async function fetchGooglePlacePhotoUrl(query, apiKey) {
-        if (!query || !apiKey || gmapsKeyFailed) return 'NONE';
-        const existing = GMAPS_PHOTO_CACHE[query];
-        if (existing && existing.url && existing.url !== 'NONE' && (Date.now() - (existing.ts || 0)) < 7 * 86400 * 1000) {
-          return existing.url;
-        }
-        if (GMAPS_INFLIGHT.has(query)) return GMAPS_INFLIGHT.get(query);
-        const job = (async () => {
-          try {
-            const resp = await fetch('https://places.googleapis.com/v1/places:searchText', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-Goog-Api-Key': apiKey,
-                'X-Goog-FieldMask': 'places.id,places.photos'
-              },
-              body: JSON.stringify({ textQuery: query, languageCode: 'zh-TW', maxResultCount: 1 })
-            });
-            if (!resp.ok) {
-              if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
-                gmapsKeyFailed = true;
-                if (!gmapsFailNotified) {
-                  gmapsFailNotified = true;
-                  showToast(`Google Maps Key 無法存取 Places API (HTTP ${resp.status}，請確認已啟用 Places API (New) 與結算帳戶)，已改用免費公開地標圖庫`);
-                }
-              }
-              return 'NONE';
-            }
-            const data = await resp.json();
-            const photoName = data && data.places && data.places[0] && data.places[0].photos && data.places[0].photos[0] && data.places[0].photos[0].name;
-            const url = photoName ? `https://places.googleapis.com/v1/${photoName}/media?maxWidthPx=640&key=${encodeURIComponent(apiKey)}` : 'NONE';
-            if (url !== 'NONE') {
-              GMAPS_PHOTO_CACHE[query] = { url, ts: Date.now() };
-              saveGmapsPhotoCache();
-            }
-            return url;
-          } catch (e) {
-            return 'NONE';
-          } finally {
-            GMAPS_INFLIGHT.delete(query);
-          }
-        })();
-        GMAPS_INFLIGHT.set(query, job);
-        return job;
       }
 
       function normTwPhotoText(s) {
@@ -5393,35 +5309,12 @@
         if (!rootEl) return;
         const imgs = Array.from(rootEl.querySelectorAll('img[data-photo-query]'));
         if (!imgs.length) return;
-        const apiKey = getGmapsApiKey();
 
-        // 1. 若有設定 Google Maps Places API Key 且未失敗，優先嘗試 Google 實拍
-        const remaining = [];
-        if (apiKey && !gmapsKeyFailed) {
-          const queue = imgs.slice();
-          const worker = async () => {
-            while (queue.length) {
-              const img = queue.shift();
-              const q = (img.getAttribute('data-photo-query') || '').trim();
-              if (!q) continue;
-              const src = await fetchGooglePlacePhotoUrl(q, apiKey);
-              if (src && src !== 'NONE') {
-                if (img.src !== src) img.src = src;
-              } else {
-                remaining.push(img);
-              }
-            }
-          };
-          await Promise.all(Array.from({ length: Math.min(4, imgs.length) }, worker));
-        } else {
-          remaining.push(...imgs);
-        }
-
-        // 2. 免 API Key：先對所有剩餘卡片一次批次查詢維基百科頁首圖（僅 1 個請求）
+        // 1. 先對卡片一次批次查詢維基百科頁首圖（單一請求）
         const unresolved = [];
         const allTerms = [];
         const imgTermsMap = new Map();
-        remaining.forEach(img => {
+        imgs.forEach(img => {
           const q = (img.getAttribute('data-photo-query') || '').trim();
           const cachedFree = q && FREE_PHOTO_CACHE[q];
           if (cachedFree && cachedFree.url && (Date.now() - (cachedFree.ts || 0)) < (cachedFree.url === 'NONE' ? 3600 * 1000 : 7 * 86400 * 1000)) {
@@ -5454,7 +5347,7 @@
           }
         });
 
-        // 3. 維基頁無直接條目的小吃／景點，再輕量節流查詢 Wikimedia Commons 實拍圖
+        // 2. 維基頁無直接條目的小吃／景點，再輕量節流查詢 Wikimedia Commons 實拍圖
         if (!stillMissing.length) return;
         const cQueue = stillMissing.slice();
         const cWorker = async () => {
@@ -5468,23 +5361,6 @@
           }
         };
         await Promise.all(Array.from({ length: Math.min(2, cQueue.length) }, cWorker));
-      }
-
-      function prefetchSwapGooglePhotos(dayCity) {
-        const apiKey = getGmapsApiKey();
-        if (!apiKey || !dayCity) return;
-        const pool = DESTINATION_POOLS[dayCity];
-        if (!pool) return;
-        const queries = [];
-        [pool.hotel, ...(pool.altHotels || [])].forEach(h => { if (h && h.name) queries.push(`${h.name} ${h.address || dayCity}`); });
-        ['景點', '餐廳', '美食'].forEach(cat => {
-          ((pool.alternatives && pool.alternatives[cat]) || []).slice(0, 4).forEach(it => {
-            if (it && it.title) queries.push(it.mapsQuery || buildPlacePhotoQuery(cat, it.title, it.address || dayCity));
-          });
-        });
-        queries.slice(0, 8).forEach(q => {
-          if (!GMAPS_PHOTO_CACHE[q]) fetchGooglePlacePhotoUrl(q, apiKey);
-        });
       }
 
       function getCategoryStyle(cat) {
@@ -6358,7 +6234,6 @@
 
         listEl.innerHTML = dayHeroAndBriefHtml + timelineCardsBlock + restoreBtnHtml + optionalPicksHtml + aggregatedFoodHtml;
         hydrateRealPhotos(listEl);
-        prefetchSwapGooglePhotos(dayCity);
       }
 
       const TAOYUAN_AIRPORT_HOTELS = [
@@ -8071,13 +7946,6 @@
         } else if (mode === 'budget') {
           titleEl.textContent = '設定總預算';
           formEl.innerHTML = `<div><label class="block text-xs font-medium text-muted mb-1">預算 (NT$)</label><input id="metaBudget" type="number" min="0" class="ehon-input w-full h-10 px-3 py-1.5 tabular-nums" value="${Number(state.budgetTWD) || 0}" required /></div><div class="flex justify-end gap-2 pt-3 border-t border-[var(--border-ink)]"><button type="button" class="close-meta ehon-pill btn-quiet h-9 px-4 text-xs">取消</button><button type="submit" class="ehon-pill btn-accent ehon-btn-raised h-9 px-4 text-xs">儲存</button></div>`;
-        } else if (mode === 'gmapsKey') {
-          titleEl.textContent = 'Google Maps Places API Key';
-          formEl.innerHTML = `
-            <p class="text-xs text-muted leading-relaxed">未填寫金鑰時，網頁已會自動透過免費公開的維基百科／Wikimedia 圖庫載入景點與美食實景圖。若想讓私房小店與飯店也顯示街景照，可填入 Google Cloud 專案的「Places API (New)」金鑰（須啟用該服務與帳單帳戶，僅存於本機瀏覽器）。</p>
-            <div><label class="block text-xs font-medium text-muted mb-1">API Key（留空則清空金鑰）</label><input id="metaGmapsApiKey" type="text" placeholder="AIza..." class="ehon-input w-full h-10 px-3 py-1.5 text-xs font-mono" value="${escapeHtml(getGmapsApiKey())}" /></div>
-            <div class="flex justify-end gap-2 pt-3 border-t border-[var(--border-ink)]"><button type="button" class="close-meta ehon-pill btn-quiet h-9 px-4 text-xs">取消</button><button type="submit" class="ehon-pill btn-accent ehon-btn-raised h-9 px-4 text-xs">儲存並載入照片</button></div>
-          `;
         }
         openModalById('metaModal');
       }
@@ -8183,7 +8051,6 @@
           savePrefs(); applyVisualPrefs();
           showToast(prefs.reduceMotion ? '已減少動畫效果' : '已恢復繪本動態效果');
         });
-        document.getElementById('btnGmapsApiKey').addEventListener('click', () => openMetaModal('gmapsKey'));
 
         // 分享連結 / ICS / 列印 PDF
         document.getElementById('btnShareLink').addEventListener('click', async () => {
@@ -8859,21 +8726,6 @@
             state.days[activeDayIndex].dateLabel = document.getElementById('metaDayDate').value.trim();
           } else if (currentMetaMode === 'budget') {
             state.budgetTWD = Math.max(0, Number(document.getElementById('metaBudget').value) || 0);
-          } else if (currentMetaMode === 'gmapsKey') {
-            const kVal = (document.getElementById('metaGmapsApiKey').value || '').trim();
-            gmapsKeyFailed = false;
-            gmapsFailNotified = false;
-            Object.keys(GMAPS_PHOTO_CACHE).forEach(k => {
-              if (!GMAPS_PHOTO_CACHE[k] || GMAPS_PHOTO_CACHE[k].url === 'NONE' || !kVal) delete GMAPS_PHOTO_CACHE[k];
-            });
-            saveGmapsPhotoCache();
-            try {
-              if (kVal) localStorage.setItem(GMAPS_KEY_STORAGE, kVal);
-              else localStorage.removeItem(GMAPS_KEY_STORAGE);
-            } catch (err) {}
-            saveState(); renderAll(false); closeModalById('metaModal');
-            showToast(kVal ? '已儲存 Google Maps API Key，正在優先嘗試載入實拍照片' : '已清除金鑰，改用免費公開地標圖庫載入實景照片');
-            return;
           }
           saveState(); renderAll(false); closeModalById('metaModal'); showToast('已儲存變更');
         });
