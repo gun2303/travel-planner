@@ -4,9 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="旅遊筆記" />
-  <meta name="theme-color" content="#FFFDF7" id="themeColorMeta" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#151E1A" id="themeColorMeta" />
   <link rel="manifest" href="manifest.json" />
   <link id="appleTouchIconLink" rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' rx='38' fill='%23F7D47A'/%3E%3Cpath d='M32 76 L90 40 L148 76 Z' fill='%23F0A195' stroke='%232D3A4A' stroke-width='7' stroke-linejoin='round'/%3E%3Crect x='46' y='76' width='88' height='64' rx='10' fill='%23FFFDF7' stroke='%232D3A4A' stroke-width='7'/%3E%3Ccircle cx='90' cy='108' r='16' fill='%2396CBE3' stroke='%232D3A4A' stroke-width='5'/%3E%3C/svg%3E" />
   <title>旅遊筆記 — 臺灣風情互動式旅遊規劃</title>
@@ -58,7 +59,8 @@
       --emerald-cta: #257A5A;
       --coral-cta: #C85A32;
       --amber-box: rgba(230, 191, 94, 0.18);
-      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
     }
 
     body.theme-dark {
@@ -87,13 +89,33 @@
       color-scheme: dark;
     }
 
+    html {
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior: none;
+    }
+
     body {
       font-family: 'Noto Sans TC', 'Huninn', -apple-system, BlinkMacSystemFont, sans-serif;
       background-color: var(--washi);
       color: var(--ink);
       font-size: 15px;
       line-height: 1.6;
+      overscroll-behavior: none;
       transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out);
+    }
+
+    button, a, [role="button"], .mobile-tab-btn, .desktop-tab-btn, .ehon-pill {
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    .mobile-tab-btn, .desktop-tab-btn {
+      transition: transform 120ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+    }
+    .mobile-tab-btn:active, .desktop-tab-btn:active {
+      transform: scale(0.97);
     }
 
     .font-editorial {
@@ -152,13 +174,10 @@
       border: 1px solid var(--border-ink);
       border-radius: 10px;
       font-weight: 500;
-      transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
-    }
-    .ehon-pill:hover:not(:disabled) {
-      border-color: var(--border-strong);
+      transition: transform 120ms var(--ease-out), background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
     }
     .ehon-pill:active:not(:disabled) {
-      transform: scale(0.98);
+      transform: scale(0.97);
     }
     .ehon-btn-raised {
       box-shadow: 0 1px 2px var(--shadow-ink);
@@ -173,17 +192,20 @@
       border-color: transparent !important;
       font-weight: 600;
     }
-    .btn-accent:hover:not(:disabled) {
-      background-color: var(--accent-hover) !important;
-    }
     .btn-quiet {
       background-color: var(--washi-soft);
       color: var(--ink);
       border: 1px solid var(--border-ink);
       font-weight: 500;
     }
-    .btn-quiet:hover:not(:disabled) {
-      border-color: var(--border-strong);
+    @media (hover: hover) and (pointer: fine) {
+      .ehon-pill:hover:not(:disabled),
+      .btn-quiet:hover:not(:disabled) {
+        border-color: var(--border-strong);
+      }
+      .btn-accent:hover:not(:disabled) {
+        background-color: var(--accent-hover) !important;
+      }
     }
 
     .ehon-input {
@@ -203,8 +225,8 @@
       border-color: var(--accent);
       box-shadow: 0 0 0 2px rgba(232, 130, 88, 0.25);
     }
-    @media (max-width: 639px) {
-      .ehon-input {
+    @media (max-width: 639px), (pointer: coarse) {
+      .ehon-input, .muse-num-input {
         font-size: 16px !important;
       }
     }
@@ -247,10 +269,9 @@
       border: 1px solid transparent;
       border-radius: 10px;
       font-weight: 600;
-      transition: transform 140ms var(--ease-out), opacity 140ms var(--ease-out);
+      transition: transform 120ms var(--ease-out), opacity 140ms var(--ease-out);
     }
-    .btn-gmap-nav:hover { opacity: 0.92; }
-    .btn-gmap-nav:active { transform: scale(0.98); }
+    .btn-gmap-nav:active { transform: scale(0.97); }
 
     .btn-checkin-coral {
       background-color: var(--accent);
@@ -258,10 +279,13 @@
       border: 1px solid transparent;
       border-radius: 10px;
       font-weight: 600;
-      transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out);
+      transition: transform 120ms var(--ease-out), background-color 140ms var(--ease-out);
     }
-    .btn-checkin-coral:hover { background-color: var(--accent-hover); }
-    .btn-checkin-coral:active { transform: scale(0.98); }
+    .btn-checkin-coral:active { transform: scale(0.97); }
+    @media (hover: hover) and (pointer: fine) {
+      .btn-gmap-nav:hover { opacity: 0.92; }
+      .btn-checkin-coral:hover { background-color: var(--accent-hover); }
+    }
 
     .btn-checkin-done {
       background-color: rgba(78, 194, 155, 0.14);
@@ -430,34 +454,56 @@
       cursor: grabbing;
     }
 
-    /* Modals & restrained motion */
+    /* Modals, Popover & restrained motion */
     .modal-backdrop {
       backdrop-filter: blur(2.5px);
       -webkit-backdrop-filter: blur(2.5px);
+      overscroll-behavior: contain;
     }
     @keyframes modalPop {
-      0% { opacity: 0; transform: scale(0.97) translateY(6px); }
+      0% { opacity: 0; transform: scale(0.96) translateY(6px); }
       100% { opacity: 1; transform: scale(1) translateY(0); }
     }
     .modal-dialog {
       animation: modalPop 180ms var(--ease-out);
+      overscroll-behavior: contain;
+    }
+    .modal-dialog .overflow-y-auto {
+      overscroll-behavior: contain;
+    }
+    @keyframes popoverIn {
+      0% { opacity: 0; transform: scale(0.95) translateY(-4px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    #moreMenuDropdown:not(.hidden) {
+      transform-origin: top right;
+      animation: popoverIn 160ms var(--ease-out);
+    }
+    @keyframes toastIn {
+      0% { opacity: 0; transform: translateY(8px) scale(0.97); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    #toastBox:not(.hidden) {
+      animation: toastIn 200ms var(--ease-out);
     }
     @keyframes ehonBounce {
-      0% { transform: translateY(6px); opacity: 0.7; }
+      0% { transform: translateY(4px); opacity: 0.78; }
       100% { transform: translateY(0); opacity: 1; }
     }
-    .animate-day-bounce { animation: ehonBounce 220ms var(--ease-out); }
+    .animate-day-bounce { animation: ehonBounce 150ms var(--ease-out); }
 
     @media (prefers-reduced-motion: reduce) {
-      .animate-day-bounce, .modal-dialog { animation: none !important; }
+      .animate-day-bounce, .modal-dialog, #moreMenuDropdown, #toastBox { animation: none !important; }
       * { transition-duration: 0.01ms !important; }
     }
     body.reduce-motion .animate-day-bounce,
-    body.reduce-motion .modal-dialog { animation: none !important; }
+    body.reduce-motion .modal-dialog,
+    body.reduce-motion #moreMenuDropdown,
+    body.reduce-motion #toastBox { animation: none !important; }
     body.reduce-motion * { transition-duration: 0.01ms !important; }
   </style>
 </head>
-<body class="min-h-screen flex flex-col pb-24 lg:pb-8 relative">
+<body class="min-h-[100dvh] flex flex-col pb-24 lg:pb-8 relative">
 
   <!-- 接近透明的真實臺灣地圖背景浮水印 -->
   <div aria-hidden="true" class="watermark-wrap fixed inset-0 pointer-events-none z-0 flex items-center justify-center overflow-hidden">
@@ -465,7 +511,7 @@
   </div>
 
   <!-- 頂端固定選單 -->
-  <header class="sticky top-0 z-30 bg-[var(--washi-elevated)] border-b border-[var(--border-ink)]">
+  <header class="sticky top-0 z-30 bg-[var(--washi-elevated)] border-b border-[var(--border-ink)] pt-[env(safe-area-inset-top)]">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2.5 min-w-0">
         <div class="w-9 h-9 rounded-[10px] bg-[#E88258] border border-[var(--border-ehon)] flex items-center justify-center shrink-0" title="臺灣黑熊旅遊手帳">
@@ -890,7 +936,7 @@
           <div class="flex flex-col sm:flex-row gap-2 pt-3 border-t border-[var(--border-ink)]">
             <div class="relative flex-1">
               <svg class="ui-icon text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-              <input id="searchItemInput" type="search" placeholder="搜尋景點、小吃或地址" class="ehon-input w-full h-9 pl-9 pr-3 text-xs" />
+              <input id="searchItemInput" type="search" enterkeyhint="search" placeholder="搜尋景點、小吃或地址" class="ehon-input w-full h-9 pl-9 pr-3 text-xs" />
             </div>
             <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-fade-x text-xs pr-4">
               <button type="button" class="cat-filter-btn ehon-pill shrink-0 h-9 px-3 text-xs inline-flex items-center gap-1.5" data-cat="all" data-cat-dot="">全部</button>
@@ -1079,7 +1125,7 @@
             <span id="convResultText" class="bg-[var(--washi-elevated)] px-2 py-0.5 rounded border border-[var(--border-ink)]">≈ NT$ 215</span>
           </div>
           <div class="flex items-center gap-1.5">
-            <input id="convAmountInput" type="number" min="0" step="any" value="1000" class="ehon-input flex-1 min-w-0 h-8 px-2.5 py-1 text-xs" />
+            <input id="convAmountInput" type="number" inputmode="decimal" min="0" step="any" value="1000" class="ehon-input flex-1 min-w-0 h-8 px-2.5 py-1 text-xs" />
             <select id="convCurrencySelect" class="ehon-input h-8 px-2 py-1 text-xs">
               <option value="JPY">JPY ¥</option>
               <option value="THB">THB ฿（泰國）</option>
@@ -1106,7 +1152,7 @@
           </div>
           <input id="expTitle" type="text" required placeholder="開銷項目（例：碗粿、高鐵票）" class="ehon-input w-full h-9 px-2.5 py-1 text-xs" />
           <div class="flex gap-2">
-            <input id="expAmount" type="number" min="0" step="any" required placeholder="金額" class="ehon-input flex-1 min-w-0 h-9 px-2.5 py-1 text-xs tabular-nums" />
+            <input id="expAmount" type="number" inputmode="decimal" min="0" step="any" required placeholder="金額" class="ehon-input flex-1 min-w-0 h-9 px-2.5 py-1 text-xs tabular-nums" />
             <select id="expCurrency" class="ehon-input h-9 px-2 py-1 text-xs">
               <option value="TWD">TWD NT$</option>
               <option value="JPY">JPY ¥</option>
@@ -1196,7 +1242,7 @@
 
   <!-- 多行程書櫃 Modal -->
   <div id="tripsModal" class="modal-backdrop fixed inset-0 z-50 hidden bg-black/50 flex items-center justify-center p-4">
-    <div class="modal-dialog ehon-card max-w-lg w-full max-h-[85vh] flex flex-col overflow-hidden">
+    <div class="modal-dialog ehon-card max-w-lg w-full max-h-[85dvh] flex flex-col overflow-hidden">
       <div class="tw-gazhi-bar" aria-hidden="true">
         <span class="flex-1 bg-[#E08272]"></span>
         <span class="flex-1 bg-[#6FAFD1]"></span>
@@ -1220,7 +1266,7 @@
 
   <!-- 編輯 / 新增行程項目 Modal -->
   <div id="itemModal" class="modal-backdrop fixed inset-0 z-50 hidden bg-black/50 flex items-center justify-center p-4">
-    <div class="modal-dialog ehon-card max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 space-y-3">
+    <div class="modal-dialog ehon-card max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 space-y-3">
       <div class="flex items-center justify-between border-b border-[var(--border-ink)] pb-3">
         <h3 id="itemModalTitle" class="font-semibold text-base">編輯行程項目</h3>
         <button type="button" id="btnCloseItemModal" class="touch-target text-xl leading-none font-medium text-muted hover:text-[var(--ink)]" aria-label="關閉">&times;</button>
@@ -1287,7 +1333,7 @@
 
   <!-- 操作說明彈窗 -->
   <div id="guideModal" class="modal-backdrop fixed inset-0 z-50 hidden bg-black/50 flex items-center justify-center p-4">
-    <div class="modal-dialog ehon-card max-w-lg w-full overflow-hidden max-h-[85vh] flex flex-col">
+    <div class="modal-dialog ehon-card max-w-lg w-full overflow-hidden max-h-[85dvh] flex flex-col">
       <div class="tw-gazhi-bar" aria-hidden="true">
         <span class="flex-1 bg-[#E08272]"></span>
         <span class="flex-1 bg-[#6FAFD1]"></span>
@@ -1366,7 +1412,7 @@
 
   <!-- 通用編輯 Modal -->
   <div id="metaModal" class="modal-backdrop fixed inset-0 z-50 hidden bg-black/50 flex items-center justify-center p-4">
-    <div class="modal-dialog ehon-card max-w-md w-full max-h-[90vh] overflow-y-auto p-5 space-y-4">
+    <div class="modal-dialog ehon-card max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 space-y-4">
       <div class="flex items-center justify-between border-b border-[var(--border-ink)] pb-3">
         <h3 id="metaModalTitle" class="font-semibold text-base">編輯資訊</h3>
         <button type="button" id="btnCloseMetaModal" class="touch-target text-xl leading-none font-medium text-muted hover:text-[var(--ink)]" aria-label="關閉">&times;</button>
@@ -1375,7 +1421,7 @@
     </div>
   </div>
 
-  <div id="toastBox" role="status" aria-live="polite" class="fixed bottom-24 lg:bottom-5 left-4 right-4 sm:left-auto z-50 hidden sm:max-w-sm flex items-center justify-between gap-3 bg-[var(--washi-elevated)] text-[var(--ink)] border border-[var(--border-strong)] text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg"></div>
+  <div id="toastBox" role="status" aria-live="polite" class="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:bottom-5 left-4 right-4 sm:left-auto z-50 hidden sm:max-w-sm flex items-center justify-between gap-3 bg-[var(--washi-elevated)] text-[var(--ink)] border border-[var(--border-strong)] text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg"></div>
 
   <script>
     (function () {
@@ -4951,7 +4997,7 @@
         document.body.classList.toggle('reduce-motion', Boolean(prefs.reduceMotion));
         reduceMotion = Boolean(prefs.reduceMotion);
         const themeMeta = document.getElementById('themeColorMeta');
-        if (themeMeta) themeMeta.setAttribute('content', prefs.darkMode ? '#0E1512' : '#FBF8F1');
+        if (themeMeta) themeMeta.setAttribute('content', prefs.darkMode ? '#151E1A' : '#FFFDF8');
         const darkBtn = document.getElementById('btnToggleDark');
         if (darkBtn) darkBtn.innerHTML = `${uiIcon(prefs.darkMode ? 'sun' : 'moon', 'ui-icon text-muted')}<span>${prefs.darkMode ? '切換淺色和紙模式' : '森林深色易讀模式'}</span>`;
         const motBtn = document.getElementById('btnToggleMotion');
@@ -6598,7 +6644,7 @@
                 </div>
                 <label class="inline-flex items-center gap-1.5 text-xs font-medium shrink-0">
                   <span class="text-muted">車程</span>
-                  <input type="number" min="0" max="360" step="5" value="${leg.mins}" data-id="${item.id}" class="transit-mins-input muse-num-input text-xs" aria-label="前往下一站車程分鐘數" />
+                  <input type="number" inputmode="numeric" min="0" max="360" step="5" value="${leg.mins}" data-id="${item.id}" class="transit-mins-input muse-num-input text-xs" aria-label="前往下一站車程分鐘數" />
                   <span class="text-muted">分</span>
                 </label>
               </div>
@@ -6704,7 +6750,7 @@
                   <div class="pt-2.5 border-t border-[var(--border-ink)] flex flex-wrap items-center justify-between gap-2 text-xs">
                     <label class="inline-flex items-center gap-1.5 font-medium">
                       <span class="text-muted">停留</span>
-                      <input type="number" min="5" max="720" step="15" value="${stayMins}" data-id="${item.id}" class="stay-mins-input muse-num-input text-xs" aria-label="停留分鐘數" />
+                      <input type="number" inputmode="numeric" min="5" max="720" step="15" value="${stayMins}" data-id="${item.id}" class="stay-mins-input muse-num-input text-xs" aria-label="停留分鐘數" />
                       <span class="text-muted">分</span>
                     </label>
                     <div class="flex items-center gap-1.5 flex-wrap">
