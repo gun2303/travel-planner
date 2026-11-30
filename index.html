@@ -5701,11 +5701,87 @@
         } catch (e) { return ''; }
       }
 
+      const GMAPS_QUOTA_STORAGE = 'tripcraft_gmaps_quota_v1';
+      const DEFAULT_GMAPS_DAILY_CAP = 30;
+      const DEFAULT_GMAPS_MONTHLY_CAP = 800;
+      let gmapsQuotaNotified = false;
+
+      function getLocalDateKeys() {
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return { monthKey: `${y}-${m}`, dayKey: `${y}-${m}-${day}` };
+      }
+
+      function getGmapsQuotaState() {
+        const { monthKey, dayKey } = getLocalDateKeys();
+        let data = { monthKey, monthCount: 0, dayKey, dayCount: 0, dailyCap: DEFAULT_GMAPS_DAILY_CAP, monthlyCap: DEFAULT_GMAPS_MONTHLY_CAP };
+        try {
+          const parsed = JSON.parse(localStorage.getItem(GMAPS_QUOTA_STORAGE) || '{}');
+          if (parsed && typeof parsed === 'object') {
+            const dailyCap = Math.max(1, Math.min(500, parseInt(parsed.dailyCap, 10) || DEFAULT_GMAPS_DAILY_CAP));
+            const monthlyCap = Math.max(10, Math.min(5000, parseInt(parsed.monthlyCap, 10) || DEFAULT_GMAPS_MONTHLY_CAP));
+            const mCount = parsed.monthKey === monthKey ? Math.max(0, parseInt(parsed.monthCount, 10) || 0) : 0;
+            const dCount = parsed.dayKey === dayKey ? Math.max(0, parseInt(parsed.dayCount, 10) || 0) : 0;
+            data = { monthKey, monthCount: mCount, dayKey, dayCount: dCount, dailyCap, monthlyCap };
+          }
+        } catch (e) {}
+        return data;
+      }
+
+      function saveGmapsQuotaState(nextState) {
+        try { localStorage.setItem(GMAPS_QUOTA_STORAGE, JSON.stringify(nextState)); } catch (e) {}
+        updateGmapsUiStatus();
+      }
+
+      function saveGmapsQuotaCaps(dailyCap, monthlyCap) {
+        const q = getGmapsQuotaState();
+        q.dailyCap = Math.max(1, Math.min(500, parseInt(dailyCap, 10) || DEFAULT_GMAPS_DAILY_CAP));
+        q.monthlyCap = Math.max(10, Math.min(5000, parseInt(monthlyCap, 10) || DEFAULT_GMAPS_MONTHLY_CAP));
+        gmapsQuotaNotified = false;
+        saveGmapsQuotaState(q);
+      }
+
+      function resetGmapsQuotaCounts() {
+        const q = getGmapsQuotaState();
+        q.monthCount = 0;
+        q.dayCount = 0;
+        gmapsQuotaNotified = false;
+        saveGmapsQuotaState(q);
+      }
+
+      function checkGmapsQuotaAvailable() {
+        const q = getGmapsQuotaState();
+        if (q.monthCount >= q.monthlyCap) {
+          return { allowed: false, reason: `本月已達安全上限（${q.monthCount}/${q.monthlyCap} 次）`, q };
+        }
+        if (q.dayCount >= q.dailyCap) {
+          return { allowed: false, reason: `今日已達安全上限（${q.dayCount}/${q.dailyCap} 次）`, q };
+        }
+        return { allowed: true, reason: '', q };
+      }
+
+      function recordGmapsQuotaHit() {
+        const q = getGmapsQuotaState();
+        q.monthCount += 1;
+        q.dayCount += 1;
+        saveGmapsQuotaState(q);
+        return q;
+      }
+
       function updateGmapsUiStatus() {
         const connected = Boolean(getGmapsApiKey());
+        const qCheck = checkGmapsQuotaAvailable();
         const btn = document.getElementById('btnGmapsApiKey');
         if (btn) {
-          btn.innerHTML = `${uiIcon('camera', connected ? 'ui-icon text-[var(--positive)]' : 'ui-icon text-muted')}<span>${connected ? 'Google Maps 照片（已啟用）' : '設定 Google Maps 照片 Key'}</span>`;
+          if (!connected) {
+            btn.innerHTML = `${uiIcon('camera', 'ui-icon text-muted')}<span>設定 Google Maps 照片 Key</span>`;
+          } else if (!qCheck.allowed) {
+            btn.innerHTML = `${uiIcon('alert', 'ui-icon text-[var(--accent)]')}<span class="tabular-nums">Google Maps（已鎖定 ${qCheck.q.monthCount}/${qCheck.q.monthlyCap}）</span>`;
+          } else {
+            btn.innerHTML = `${uiIcon('camera', 'ui-icon text-[var(--positive)]')}<span class="tabular-nums">Google Maps（本月 ${qCheck.q.monthCount}/${qCheck.q.monthlyCap}）</span>`;
+          }
         }
       }
 
@@ -5797,6 +5873,18 @@
           if (existing && existing.url && (Date.now() - (existing.ts || 0)) < ttl) return existing.url;
         }
         if (!options.skipCache && GMAPS_INFLIGHT.has(query)) return GMAPS_INFLIGHT.get(query);
+
+        if (!options.bypassQuota) {
+          const qCheck = checkGmapsQuotaAvailable();
+          if (!qCheck.allowed) {
+            if (!gmapsQuotaNotified) {
+              gmapsQuotaNotified = true;
+              showToast(`Google Maps ${qCheck.reason}，已自動切換免費維基圖庫保護額度`);
+            }
+            return 'NONE';
+          }
+          recordGmapsQuotaHit();
+        }
 
         const runJob = (async () => {
           try {
@@ -8971,6 +9059,9 @@
           `;
         } else if (mode === 'gmapsKey') {
           const curGKey = getGmapsApiKey();
+          const qState = getGmapsQuotaState();
+          const pct = Math.min(100, Math.round((qState.monthCount / Math.max(1, qState.monthlyCap)) * 100));
+          const cappedNow = qState.monthCount >= qState.monthlyCap || qState.dayCount >= qState.dailyCap;
           titleEl.textContent = 'Google Maps 實景照片設定';
           formEl.innerHTML = `
             <div>
@@ -8980,16 +9071,38 @@
                 <button type="button" id="btnToggleGmapsKeyVis" class="ehon-pill btn-quiet h-10 px-3 text-xs shrink-0">顯示</button>
               </div>
             </div>
+            <div class="rounded-[10px] bg-[var(--washi-soft)] border border-[var(--border-ink)] p-3 space-y-2.5 text-xs">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-medium text-[var(--ink)]">免費額度自動安全鎖</span>
+                <button type="button" id="btnResetGmapsQuota" class="text-xs font-medium text-muted hover:text-[var(--ink)] underline">歸零本機計數</button>
+              </div>
+              <div id="gmapsQuotaStatsText" class="text-xs tabular-nums ${cappedNow ? 'text-[var(--accent)] font-medium' : 'text-muted'}">
+                今日已用 ${qState.dayCount} / ${qState.dailyCap} 次 ・ 本月累計 ${qState.monthCount} / ${qState.monthlyCap} 次（${pct}%）
+              </div>
+              <div class="w-full h-1.5 rounded-full bg-[var(--washi)] overflow-hidden border border-[var(--border-ink)]">
+                <div class="h-full transition-all duration-200 ${cappedNow ? 'bg-[var(--accent)]' : 'bg-[var(--positive)]'}" style="width: ${pct}%"></div>
+              </div>
+              <div class="grid grid-cols-2 gap-2 pt-0.5">
+                <div>
+                  <label for="metaGmapsDailyCap" class="block text-xs text-muted mb-1">每日安全上限</label>
+                  <input id="metaGmapsDailyCap" type="number" inputmode="numeric" min="1" max="500" class="ehon-input w-full h-9 px-2.5 py-1 text-xs tabular-nums" value="${qState.dailyCap}" />
+                </div>
+                <div>
+                  <label for="metaGmapsMonthlyCap" class="block text-xs text-muted mb-1">每月安全上限</label>
+                  <input id="metaGmapsMonthlyCap" type="number" inputmode="numeric" min="10" max="5000" class="ehon-input w-full h-9 px-2.5 py-1 text-xs tabular-nums" value="${qState.monthlyCap}" />
+                </div>
+              </div>
+              <div class="text-[11px] text-muted leading-relaxed">預設每日 30 次、每月 800 次（低於 Google Maps 照片每月 1,000 次免費上限），達標立即自動切回免費維基圖庫，不產生額外費用。</div>
+            </div>
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <button type="button" id="btnTestGmapsKey" class="ehon-pill btn-quiet h-9 px-3 text-xs">測試連線</button>
               <span id="gmapsKeyTestStatus" class="text-xs font-medium text-muted"></span>
             </div>
             <div class="rounded-[10px] bg-[var(--washi-soft)] border border-[var(--border-ink)] p-3 text-xs text-muted space-y-1 leading-relaxed">
-              <div class="font-medium text-[var(--ink)]">Google Cloud 設定與節費說明</div>
+              <div class="font-medium text-[var(--ink)]">Google Cloud 設定說明</div>
               <div>・請至 Google Cloud Console 確認已啟用 <strong>Places API (New)</strong>（<code class="px-1 py-0.5 rounded bg-[var(--washi-elevated)]">places.googleapis.com</code>）並連結結算帳戶。</div>
-              <div>・目前 Google Maps Platform 採每月各項目免費額度（如 Text Search Pro 每月 5,000 次免費）或帳號方案計抵；建議同步設定預算快訊提醒。</div>
-              <div>・若設定 API 金鑰限制，請允許網站 <code class="px-1 py-0.5 rounded bg-[var(--washi-elevated)]">https://gun2303.github.io/*</code> 並勾選 <strong>Places API (New)</strong>。</div>
-              <div>・本網頁只對目前顯示中的非交通卡片查圖，且自動快取 12 小時不重複呼叫，失敗時會無縫退回免費維基圖庫。</div>
+              <div>・建議網站限制設為 <code class="px-1 py-0.5 rounded bg-[var(--washi-elevated)]">https://gun2303.github.io/*</code> 且 API 限制只勾選 <strong>Places API (New)</strong>。</div>
+              <div>・網頁只查目前顯示的非交通卡片並快取 12 小時；未觸及本機或帳號上限時不會額外收費。</div>
             </div>
             <div class="flex items-center justify-between gap-2 pt-3 border-t border-[var(--border-ink)]">
               <button type="button" id="btnClearGmapsKey" class="ehon-pill btn-quiet h-9 px-3 text-xs text-[var(--accent)]">清除金鑰</button>
@@ -9852,6 +9965,16 @@
             closeModalById('metaModal');
             showToast('已清除 Google Maps 金鑰，改用免費公開地標圖庫');
           }
+          if (e.target.id === 'btnResetGmapsQuota') {
+            resetGmapsQuotaCounts();
+            const qNow = getGmapsQuotaState();
+            const stEl = document.getElementById('gmapsQuotaStatsText');
+            if (stEl) {
+              stEl.className = 'text-xs tabular-nums text-muted';
+              stEl.textContent = `今日已用 0 / ${qNow.dailyCap} 次 ・ 本月累計 0 / ${qNow.monthlyCap} 次（0%）`;
+            }
+            showToast('已歸零本機 Google Maps 額度計數');
+          }
           if (e.target.id === 'btnTestGmapsKey') {
             const keyEl = document.getElementById('metaGmapsApiKey');
             const statusEl = document.getElementById('gmapsKeyTestStatus');
@@ -9864,7 +9987,7 @@
             testBtn.disabled = true;
             if (statusEl) { statusEl.className = 'text-xs font-medium text-muted'; statusEl.textContent = '正在測試 Places API (New)...'; }
             try {
-              const hit = await fetchGooglePlacePhotoUrl('台北101', testKey, { throwOnError: true, skipCache: true, ignoreFailureFlag: true });
+              const hit = await fetchGooglePlacePhotoUrl('台北101', testKey, { throwOnError: true, skipCache: true, ignoreFailureFlag: true, bypassQuota: true });
               if (!hit || hit === 'NONE') throw new Error('API 有回應但未取得測試照片');
               if (statusEl) {
                 statusEl.className = 'text-xs font-medium text-[var(--positive)]';
@@ -10012,9 +10135,12 @@
           }
           if (currentMetaMode === 'gmapsKey') {
             const kVal = (document.getElementById('metaGmapsApiKey') && document.getElementById('metaGmapsApiKey').value.trim()) || '';
+            const dCap = document.getElementById('metaGmapsDailyCap') && document.getElementById('metaGmapsDailyCap').value;
+            const mCap = document.getElementById('metaGmapsMonthlyCap') && document.getElementById('metaGmapsMonthlyCap').value;
+            saveGmapsQuotaCaps(dCap, mCap);
             saveGmapsApiKey(kVal);
             saveState(); renderAll(false); closeModalById('metaModal');
-            showToast(kVal ? '已儲存 Google Maps API Key，正在優先載入實拍照片' : '已清除金鑰，改用免費公開地標圖庫');
+            showToast(kVal ? `已儲存 Google Maps 設定（上限 ${getGmapsQuotaState().dailyCap} 次/日 · ${getGmapsQuotaState().monthlyCap} 次/月）` : '已清除金鑰，改用免費公開地標圖庫');
             return;
           }
           if (currentMetaMode === 'trip') {
